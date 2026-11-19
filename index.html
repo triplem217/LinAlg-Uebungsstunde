@@ -1849,8 +1849,13 @@
           <section class="application-control-section">
             <h3>Punkte</h3>
             <div class="lk-sliders" id="pca-count-host"></div>
+            <div class="lk-segment" role="group" aria-label="Form der Wolke">
+              <button class="quiet-btn" type="button" data-pca-shape="random" aria-pressed="true">zufällig</button>
+              <button class="quiet-btn" type="button" data-pca-shape="linear" aria-pressed="false">eher linear</button>
+              <button class="quiet-btn" type="button" data-pca-shape="planar" aria-pressed="false">eher planar</button>
+            </div>
             <div class="lk-buttons">
-              <button class="quiet-btn" id="pca-random" type="button">Zufällig</button>
+              <button class="quiet-btn" id="pca-random" type="button">Neue Punkte</button>
               <button class="quiet-btn" id="pca-clear" type="button">Leeren</button>
             </div>
           </section>
@@ -1915,7 +1920,7 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./transformer.js?v=2026-11-19-3"></script>
-  <script src="./pca.js?v=2026-11-19-4"></script>
+  <script src="./pca.js?v=2026-11-19-5"></script>
   <script>
   (() => {
     "use strict";

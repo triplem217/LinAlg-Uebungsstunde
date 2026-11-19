@@ -42,11 +42,18 @@
   // unabhängig davon, ob auf eine Gerade oder eine Ebene reduziert wird. Die Wolke kann also
   // länglich, flach oder fast rund sein, und der kleinste Fehler kann auch gross sein.
   const randomSpread = () => 0.3 + Math.random() * 1.7;
+  const between = (lo, hi) => lo + Math.random() * (hi - lo);
+  // Optional eine Vorzugsform: «eher linear» = eine lange Achse, «eher planar» = zwei lange, eine kurze.
+  function spreads(d) {
+    if (state.shape === "linear") return [between(1.7, 2.2), ...Array.from({ length: d - 1 }, () => between(0.2, 0.5))];
+    if (state.shape === "planar" && d === 3) return [between(1.6, 2.2), between(1.2, 1.8), between(0.15, 0.4)];
+    return Array.from({ length: d }, randomSpread);
+  }
   function cloud2(n) {
     const phi = Math.random() * Math.PI;
     const d = [Math.cos(phi), Math.sin(phi)];
     const e = [-d[1], d[0]];
-    const sd = [randomSpread(), randomSpread()];
+    const sd = spreads(2);
     const c = [(Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 1.2];
     return Array.from({ length: n }, () => {
       const a = randn() * sd[0];
@@ -64,7 +71,7 @@
     let w = randomUnit3();
     w = unit(sub(w, scale(u, dot(w, u))));
     const nrm = cross(u, w);
-    const sd = [randomSpread(), randomSpread(), randomSpread()];
+    const sd = spreads(3);
     return Array.from({ length: n }, () => {
       const a = randn() * sd[0];
       const b = randn() * sd[1];
@@ -73,11 +80,12 @@
     });
   }
 
+  const state = { shape: "random" };
   const defaults = () => ({
-    dim: 2, target: "line", count: 40, theta: 20, alpha: 30, beta: 25, errors: true,
+    dim: 2, target: "line", count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
     yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40)
   });
-  const state = defaults();
+  Object.assign(state, defaults());
   const validPts = (list, d) => Array.isArray(list) && list.length <= MAX_POINTS
     && list.every(p => Array.isArray(p) && p.length === d && p.every(Number.isFinite) && p.every(v => Math.abs(v) < 50));
   (() => {
@@ -90,6 +98,8 @@
     state.alpha = K.num(s.alpha, 0, 360, state.alpha);
     state.beta = K.num(s.beta, -90, 90, state.beta);
     state.errors = K.bool(s.errors, state.errors);
+    state.shape = K.oneOf(s.shape, ["random", "linear", "planar"], state.shape);
+    if (state.dim === 2 && state.shape === "planar") state.shape = "random";
     state.yaw = K.num(s.yaw, -20, 20, state.yaw);
     state.pitch = K.num(s.pitch, -0.2, 1.4, state.pitch);
     if (validPts(s.points2, 2)) state.points2 = s.points2;
@@ -246,6 +256,7 @@
     step: root.querySelector("#pca-step"),
     score: root.querySelector("#pca-score"),
     random: root.querySelector("#pca-random"),
+    shape: [...root.querySelectorAll("[data-pca-shape]")],
     clear: root.querySelector("#pca-clear"),
     errors: root.querySelector("#pca-errors"),
     metrics: [1, 2, 3, 4].map(i => root.querySelector(`#pca-m${i}`)),
@@ -283,6 +294,10 @@
     els.target.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.pcaTarget === state.target)));
     els.targetGroup.hidden = state.dim !== 3;
     els.clear.hidden = state.dim !== 2;
+    els.shape.forEach(btn => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.pcaShape === state.shape));
+      if (btn.dataset.pcaShape === "planar") btn.hidden = state.dim !== 3;
+    });
     els.errors.checked = state.errors;
     countSlider.set(state.count);
     syncAngleSliders();
@@ -632,8 +647,13 @@
     lastStep = null;
     changed();
   }
+  els.shape.forEach(btn => btn.addEventListener("click", () => {
+    state.shape = btn.dataset.pcaShape;
+    newCloud();
+  }));
   els.dim.forEach(btn => btn.addEventListener("click", () => {
     state.dim = Number(btn.dataset.pcaDim);
+    if (state.dim === 2 && state.shape === "planar") state.shape = "random";
     stepAnim = null;
     stepCount = 0;
     lastStep = null;
