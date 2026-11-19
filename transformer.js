@@ -2,7 +2,7 @@
   "use strict";
 
   // Transformer: Q, K, V
-  // Acht Punkte xᵢ auf dem Einheitskreis werden mit drei 2×2-Matrizen abgebildet:
+  // 24 Punkte xᵢ um den Einheitskreis (mit einstellbarem Rauschen) werden mit drei 2×2-Matrizen abgebildet:
   // qᵢ = W_Q·xᵢ, kᵢ = W_K·xᵢ, vᵢ = W_V·xᵢ. Jede Kachel zeigt, wo die Punkte landen.
   // Ist eine Matrix singulär, liegt ihr Bild auf einer Geraden (Rang 1) oder im Ursprung (Rang 0).
   // Matrizen als [a, b, c, d] für ((a, b), (c, d)).
@@ -14,7 +14,17 @@
   const S = K.surface(canvas);
   const saved = K.store("linlab-qkv-v1");
 
-  const N = 8;
+  const N = 24;
+  const NOISE_MAX = 0.5;
+  const randn = () => {
+    let u = 0;
+    let w = 0;
+    while (u === 0) u = Math.random();
+    while (w === 0) w = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * w);
+  };
+  // Feste Zufallsrichtungen pro Punkt: der Regler skaliert nur ihre Grösse, die Punkte springen nicht.
+  const freshNoise = () => Array.from({ length: N }, () => [randn(), randn()]);
   const RANGE = 2.6;
   const LIMIT = 9;
   const MATS = ["q", "k", "v"];
@@ -23,7 +33,9 @@
 
   const defaults = () => ({
     W: { q: [1.2, 0.4, -0.3, 0.8], k: [0.7, -0.7, 0.7, 0.7], v: [0.8, 0.4, 0.4, 0.2] },
-    sel: 1
+    sel: 3,
+    noise: 0.15,
+    z: freshNoise()
   });
   const state = defaults();
   (() => {
@@ -33,13 +45,18 @@
       if (Array.isArray(s.W[m]) && s.W[m].length === 4 && s.W[m].every(Number.isFinite)) state.W[m] = s.W[m].map(v => K.clamp(v, -LIMIT, LIMIT));
     });
     state.sel = Math.round(K.num(s.sel, 0, N - 1, state.sel));
+    state.noise = K.num(s.noise, 0, NOISE_MAX, state.noise);
+    if (Array.isArray(s.z) && s.z.length === N && s.z.every(q => Array.isArray(q) && q.length === 2 && q.every(Number.isFinite))) {
+      state.z = s.z.map(q => q.map(v => K.clamp(v, -4, 4)));
+    }
   })();
   const persist = () => saved.save(state);
 
   // ---------- Rechnen ----------
-  const points = Array.from({ length: N }, (_, i) => [Math.cos((2 * Math.PI * i) / N), Math.sin((2 * Math.PI * i) / N)]);
+  const circle = Array.from({ length: N }, (_, i) => [Math.cos((2 * Math.PI * i) / N), Math.sin((2 * Math.PI * i) / N)]);
+  const inputPoints = () => circle.map((b, i) => [b[0] + state.noise * state.z[i][0], b[1] + state.noise * state.z[i][1]]);
   const apply = (m, p) => [m[0] * p[0] + m[1] * p[1], m[2] * p[0] + m[3] * p[1]];
-  const mapped = tile => (tile === "x" ? points : points.map(p => apply(state.W[tile], p)));
+  const mapped = tile => (tile === "x" ? inputPoints() : inputPoints().map(p => apply(state.W[tile], p)));
   function rank(m) {
     const scale = Math.max(1, ...m.map(Math.abs));
     if (m.every(v => Math.abs(v) < 1e-9)) return 0;
@@ -53,14 +70,17 @@
     const l = Math.hypot(...d) || 1;
     return [d[0] / l, d[1] / l];
   }
-  const hue = i => `hsl(${Math.round((360 * i) / N)}, 62%, 45%)`;
+  const POINT = "#7d8a90";
+  const POINT_HOVER = "#4f5b61";
 
   // ---------- Bedienelemente ----------
   const els = {
     status: root.querySelector("#qkv-status"),
     inputs: [...root.querySelectorAll("[data-qkv-input]")],
     math: root.querySelector("#qkv-math"),
-    reset: root.querySelector("#qkv-reset")
+    reset: root.querySelector("#qkv-reset"),
+    noiseHost: root.querySelector("#qkv-noise-host"),
+    reroll: root.querySelector("#qkv-reroll")
   };
 
   const plain = v => String(Math.round(v * 1000) / 1000).replace("-", "−");
@@ -81,7 +101,7 @@
   const sub = (base, index) => `<msub><mi>${base}</mi><mn>${index}</mn></msub>`;
   function syncText() {
     const i = state.sel;
-    const x = points[i];
+    const x = inputPoints()[i];
     els.status.textContent = `Punkt ${i + 1}`;
     const xvec = K.mvec(x.map(v => K.mnum(v)));
     let html = `<math display="block"><mrow>${sub("x", i + 1)}<mo>=</mo>${xvec}</mrow></math>`;
@@ -183,23 +203,6 @@
       }
     }
 
-    // Bild des ganzen Einheitskreises
-    const W = t.name === "x" ? [1, 0, 0, 1] : state.W[t.name];
-    ctx.save();
-    K.clip(ctx, v.box);
-    ctx.beginPath();
-    for (let j = 0; j <= 160; j += 1) {
-      const a = (2 * Math.PI * j) / 160;
-      const p = apply(W, [Math.cos(a), Math.sin(a)]);
-      if (j) ctx.lineTo(v.X(p[0]), v.Y(p[1])); else ctx.moveTo(v.X(p[0]), v.Y(p[1]));
-    }
-    ctx.strokeStyle = tint;
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 2;
-    ctx.setLineDash([5, 5]);
-    ctx.stroke();
-    ctx.restore();
-
     // Punkte; der ausgewählte zuletzt, damit er oben liegt
     const pts = mapped(t.name);
     const order = [...pts.keys()].filter(i => i !== state.sel).concat(state.sel);
@@ -211,31 +214,28 @@
       const hovered = i === hover;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(px, py, (selected ? 9 : hovered ? 7.5 : 6) * k, 0, Math.PI * 2);
-      ctx.fillStyle = hue(i);
+      ctx.arc(px, py, (selected ? 8 : hovered ? 6.5 : 5) * k, 0, Math.PI * 2);
+      ctx.fillStyle = selected ? tint : hovered ? POINT_HOVER : POINT;
+      ctx.globalAlpha = selected ? 1 : 0.85;
       ctx.fill();
       if (selected) {
+        ctx.globalAlpha = 1;
         ctx.lineWidth = 3;
         ctx.strokeStyle = "#ffffff";
         ctx.stroke();
         ctx.beginPath();
-        ctx.arc(px, py, 12.5 * k, 0, Math.PI * 2);
+        ctx.arc(px, py, 12 * k, 0, Math.PI * 2);
         ctx.lineWidth = 2;
-        ctx.strokeStyle = hue(i);
+        ctx.strokeStyle = tint;
         ctx.stroke();
       }
       ctx.restore();
-      if (t.name === "x") {
-        const lx = v.X(p[0] * 1.28);
-        const ly = v.Y(p[1] * 1.28);
-        K.label(S, String(i + 1), lx, ly, selected ? c.ink : c.muted, { size: selected ? 14 : 12, weight: selected ? 800 : 600, align: "center" });
-      }
       hits.push({ i, x: px, y: py });
     });
 
     const p = pts[state.sel];
     const name = `${t.name}${K.sub(state.sel + 1)}`;
-    K.pill(S, `${name} = (${K.fmt(p[0])}, ${K.fmt(p[1])})`, t.x + 14, t.y + t.h - 20 * k, hue(state.sel), c, { align: "left", size: 13 });
+    K.pill(S, `${name} = (${K.fmt(p[0])}, ${K.fmt(p[1])})`, t.x + 14, t.y + t.h - 20 * k, tint, c, { align: "left", size: 13 });
   }
 
   function draw() {
@@ -299,8 +299,22 @@
     input.addEventListener("blur", syncInputs);
     input.addEventListener("keydown", event => { if (event.key === "Enter") input.blur(); });
   });
+  const noiseSlider = K.slider({
+    label: "Rauschen σ",
+    min: 0, max: NOISE_MAX, step: 0.01, value: state.noise,
+    format: v => K.fmt(v, 2),
+    onInput: v => { state.noise = v; syncText(); persist(); dirty = true; }
+  });
+  els.noiseHost.appendChild(noiseSlider.el);
+  els.reroll.addEventListener("click", () => {
+    state.z = freshNoise();
+    syncText();
+    persist();
+    dirty = true;
+  });
   els.reset.addEventListener("click", () => {
     Object.assign(state, defaults());
+    noiseSlider.set(state.noise);
     syncInputs();
     syncText();
     persist();

@@ -11,7 +11,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | Massenfluss | Bilanzgleichungen in einem Rohrnetz |
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
-| Transformer: Q, K, V | Punkte auf dem Einheitskreis unter drei 2×2-Matrizen, Bild als Ebene oder Gerade |
+| Transformer: Q, K, V | Verrauschte Punkte um den Einheitskreis unter drei 2×2-Matrizen, Bild als Ebene oder Gerade |
 | PCA: Hauptrichtungen | Punktwolke in 2D oder 3D, Richtungen per Winkel, Fehler minimieren Schritt für Schritt |
 
 ## Starten

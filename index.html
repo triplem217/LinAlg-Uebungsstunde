@@ -1777,11 +1777,17 @@
         </header>
         <section class="lk-visual qkv-visual" aria-label="Einheitskreis und seine Bilder unter W_Q, W_K und W_V">
           <div class="lk-canvas-wrap">
-            <canvas id="qkv-canvas" aria-label="Vier Koordinatensysteme: Eingabe x, q = W_Q x, k = W_K x, v = W_V x. Ein Klick auf einen Punkt wählt ihn in allen vier aus."></canvas>
+            <canvas id="qkv-canvas" aria-label="Vier Koordinatensysteme: verrauschte Punkte um den Einheitskreis (Eingabe x), q = W_Q x, k = W_K x, v = W_V x. Ein Klick auf einen Punkt wählt ihn in allen vier aus."></canvas>
           </div>
         </section>
 
         <aside class="application-side">
+          <section class="application-control-section">
+            <h3>Eingabe</h3>
+            <div class="lk-sliders" id="qkv-noise-host"></div>
+            <button class="quiet-btn" id="qkv-reroll" type="button">Neues Rauschen</button>
+          </section>
+
           <section class="application-control-section">
             <h3>Matrizen</h3>
             <div class="qkv-matrices">
@@ -1908,7 +1914,7 @@
   <script src="./vendor/three/three.global.js"></script>
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
-  <script src="./transformer.js?v=2026-11-19-2"></script>
+  <script src="./transformer.js?v=2026-11-19-3"></script>
   <script src="./pca.js?v=2026-11-19-3"></script>
   <script>
   (() => {
