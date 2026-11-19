@@ -284,10 +284,13 @@
   }
 
   const pct = v => `${K.fmt(v * 100, 1)} %`;
+  // MSE: mittlerer quadratischer Abstand der Punkte zur Geraden bzw. Ebene = Fehleranteil · Σ|x − m|² / n
+  const mse = (fraction, cur) => (cur.P.length ? (fraction * cur.T) / cur.P.length : 0);
+  const mseText = (fraction, cur) => K.fmt(mse(fraction, cur), 3);
   function syncText() {
     const cur = current();
     const n = cur.P.length;
-    els.status.textContent = n >= 2 ? `Fehler ${pct(cur.frac)}` : "zu wenig Punkte";
+    els.status.textContent = n >= 2 ? `MSE ${mseText(cur.frac, cur)}` : "zu wenig Punkte";
     const names = ["b₁", "b₂", "b₃"];
     els.metrics.forEach((el, i) => {
       const box = el.parentElement;
@@ -298,8 +301,8 @@
         box.classList.toggle("is-dimmed", false);
       } else if (i === 3) {
         box.hidden = false;
-        box.querySelector("span").textContent = "Fehler";
-        el.textContent = n >= 2 ? pct(cur.frac) : "–";
+        box.querySelector("span").textContent = "MSE";
+        el.textContent = n >= 2 ? mseText(cur.frac, cur) : "–";
       } else {
         box.hidden = true;
       }
@@ -309,10 +312,10 @@
     } else if (lastStep) {
       const atMin = cur.frac - cur.minFrac < 2e-4 || lastStep.small;
       els.score.textContent = atMin
-        ? `Schritt ${stepCount}: Minimum erreicht (${pct(cur.frac)})`
-        : `Schritt ${stepCount}: ${pct(lastStep.before)} → ${pct(lastStep.after)}`;
+        ? `Schritt ${stepCount}: Minimum erreicht (MSE ${mseText(cur.frac, cur)})`
+        : `Schritt ${stepCount}: MSE ${mseText(lastStep.before, cur)} → ${mseText(lastStep.after, cur)}`;
     } else {
-      els.score.textContent = `Fehler ${pct(cur.frac)}`;
+      els.score.textContent = `MSE ${mseText(cur.frac, cur)}`;
     }
   }
 
