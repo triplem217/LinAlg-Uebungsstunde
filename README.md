@@ -11,6 +11,8 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | Massenfluss | Bilanzgleichungen in einem Rohrnetz |
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
+| Transformer: Q, K, V | Punkte auf dem Einheitskreis unter drei 2×2-Matrizen, Bild als Ebene oder Gerade |
+| PCA: Hauptrichtungen | Punktwolke in 2D oder 3D, Richtungen per Winkel, Fehler minimieren Schritt für Schritt |
 
 ## Starten
 
@@ -40,7 +42,7 @@ Danach im Browser `http://127.0.0.1:8765/` öffnen. Beenden mit Ctrl + C.
 
 ## Gut zu wissen
 
-- **Einstellungen** (Regler, Nightmode, zuletzt gewählte Anwendung) speichert der Browser lokal. Doppelklick, lokaler Server und GitHub Pages gelten dabei als verschiedene Orte und haben je eigene Einstellungen. Jede Anwendung hat einen Knopf **Zurücksetzen**.
+- **Einstellungen** (Regler, zuletzt gewählte Anwendung, eingeklappte Seitenleiste) speichert der Browser lokal. Doppelklick, lokaler Server und GitHub Pages gelten dabei als verschiedene Orte und haben je eigene Einstellungen. Jede Anwendung hat oben rechts ein Symbol zum **Zurücksetzen**.
 - **Vollbild am Beamer:** Windows F11, macOS Ctrl + Cmd + F.
 
 ## Aufbau
@@ -50,7 +52,11 @@ index.html          Seite mit allen Anwendungen
 mass-flow.js        Massenfluss
 lr-building.js      LR-Zerlegung: Federn
 basis-change.js     Basiswechsel
+linlab-kit.js       gemeinsame Zeichen- und Rechenhilfen für Transformer und PCA
+transformer.js      Transformer: Q, K, V
+pca.js              PCA: Hauptrichtungen
 vendor/three/       three.js r164 (MIT-Lizenz) für die 3D-Ansicht, siehe vendor/three/README.md
+vendor/fonts/       Schrift Inter (SIL Open Font License, siehe OFL-Inter.txt)
 ```
 
 ## Lizenz

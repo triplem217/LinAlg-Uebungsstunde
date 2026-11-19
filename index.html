@@ -1282,6 +1282,7 @@
     #linlab-app .learning-visual { background: var(--panel); }
     #linlab-app :is(.photo-transform-visual, .robot-visual, .basis-visual) { grid-template-rows: minmax(0, 1fr) auto; }
     #linlab-app :is(.lr-visual, .learning-visual) { grid-template-rows: minmax(0, 1fr); }
+    #linlab-app .lk-visual { grid-template-rows: minmax(0, 1fr) auto; }
     #linlab-app .gps-side { grid-template-rows: minmax(0, 1fr); }
     #linlab-app .flow-board { padding: 0; }
     #linlab-app .flow-board > .app-head { margin-bottom: 14px; }
@@ -1768,6 +1769,93 @@
           </section>
         </aside>
       </div>
+      <div class="apps-board lk-panel" data-application-panel="qkv" hidden>
+        <header class="app-head">
+          <h2>Transformer: Q, K, V</h2>
+          <strong class="application-live-value" id="qkv-status"></strong>
+          <button class="app-reset" id="qkv-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
+        </header>
+        <section class="lk-visual qkv-visual" aria-label="Einheitskreis und seine Bilder unter W_Q, W_K und W_V">
+          <div class="lk-canvas-wrap">
+            <canvas id="qkv-canvas" aria-label="Vier Koordinatensysteme: Eingabe x, q = W_Q x, k = W_K x, v = W_V x. Ein Klick auf einen Punkt wählt ihn in allen vier aus."></canvas>
+          </div>
+        </section>
+
+        <aside class="application-side">
+          <section class="application-control-section">
+            <h3>Matrizen</h3>
+            <div class="qkv-matrices">
+              <div class="qkv-matrix"><span class="qkv-name qkv-q">W<sub>Q</sub></span><span>=</span><div class="qkv-fields"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="q.0" aria-label="WQ, Eintrag 1,1"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="q.1" aria-label="WQ, Eintrag 1,2"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="q.2" aria-label="WQ, Eintrag 2,1"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="q.3" aria-label="WQ, Eintrag 2,2"></div></div>
+              <div class="qkv-matrix"><span class="qkv-name qkv-k">W<sub>K</sub></span><span>=</span><div class="qkv-fields"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="k.0" aria-label="WK, Eintrag 1,1"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="k.1" aria-label="WK, Eintrag 1,2"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="k.2" aria-label="WK, Eintrag 2,1"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="k.3" aria-label="WK, Eintrag 2,2"></div></div>
+              <div class="qkv-matrix"><span class="qkv-name qkv-v">W<sub>V</sub></span><span>=</span><div class="qkv-fields"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="v.0" aria-label="WV, Eintrag 1,1"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="v.1" aria-label="WV, Eintrag 1,2"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="v.2" aria-label="WV, Eintrag 2,1"><input type="text" inputmode="decimal" autocomplete="off" data-qkv-input="v.3" aria-label="WV, Eintrag 2,2"></div></div>
+            </div>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Ausgewählter Punkt</h3>
+            <div class="lk-math" id="qkv-math"></div>
+          </section>
+        </aside>
+      </div>
+
+      <div class="apps-board lk-panel" data-application-panel="pca" hidden>
+        <header class="app-head">
+          <h2>PCA: Hauptrichtungen</h2>
+          <strong class="application-live-value" id="pca-status"></strong>
+          <button class="app-reset" id="pca-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
+        </header>
+        <section class="lk-visual" aria-label="Punktwolke mit einstellbaren Richtungen und Koordinaten entlang jeder Richtung">
+          <div class="lk-canvas-wrap">
+            <canvas id="pca-canvas" aria-label="Punktwolke mit den Richtungen b1, b2 und gegebenenfalls b3, darunter die Koordinaten aller Punkte entlang jeder Richtung"></canvas>
+          </div>
+          <div class="lk-metrics">
+            <div><span></span><strong id="pca-m1"></strong></div>
+            <div><span></span><strong id="pca-m2"></strong></div>
+            <div><span></span><strong id="pca-m3"></strong></div>
+            <div><span></span><strong id="pca-m4"></strong></div>
+          </div>
+        </section>
+
+        <aside class="application-side">
+          <section class="application-control-section">
+            <h3>Raum</h3>
+            <div class="lk-segment" role="group" aria-label="Dimension">
+              <button class="quiet-btn" type="button" data-pca-dim="2" aria-pressed="true">2D</button>
+              <button class="quiet-btn" type="button" data-pca-dim="3" aria-pressed="false">3D</button>
+            </div>
+            <div class="lk-segment" id="pca-target-group" role="group" aria-label="Reduktion" hidden>
+              <button class="quiet-btn" type="button" data-pca-target="line" aria-pressed="true">auf Gerade</button>
+              <button class="quiet-btn" type="button" data-pca-target="plane" aria-pressed="false">auf Ebene</button>
+            </div>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Richtung</h3>
+            <div class="lk-sliders" id="pca-angle-host"></div>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Suche</h3>
+            <button class="primary-btn" id="pca-step" type="button">Schritt</button>
+            <p class="lk-score" id="pca-score"></p>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Punkte</h3>
+            <div class="lk-sliders" id="pca-count-host"></div>
+            <div class="lk-buttons">
+              <button class="quiet-btn" id="pca-random" type="button">Zufällig</button>
+              <button class="quiet-btn" id="pca-clear" type="button">Leeren</button>
+            </div>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Anzeige</h3>
+            <label class="checkbox-line" for="pca-errors">Fehler als Linien<input id="pca-errors" type="checkbox" checked></label>
+          </section>
+        </aside>
+      </div>
+
     </main>
   </div>
 
@@ -1819,6 +1907,9 @@
   </script>
   <script src="./vendor/three/three.global.js"></script>
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
+  <script src="./linlab-kit.js?v=2026-11-19-1"></script>
+  <script src="./transformer.js?v=2026-11-19-2"></script>
+  <script src="./pca.js?v=2026-11-19-2"></script>
   <script>
   (() => {
     "use strict";
@@ -1828,7 +1919,7 @@
     window.__linlabStarted = true;
     const root = document.getElementById("linlab-app");
     const palette = ["#008f8c", "#d65c3d", "#e3a51a", "#7258c8", "#228c5c", "#2f6fb0"];
-    const applications = ["photo", "neural", "gps", "robot", "flow", "lr", "basis"];
+    const applications = ["photo", "neural", "gps", "robot", "flow", "lr", "basis", "qkv", "pca"];
     let activeApplication = "photo";
 
     // Speicher im Browser ist optional (z. B. im privaten Fenster gesperrt).
@@ -1971,6 +2062,10 @@
         window.LinlabLR.render();
       } else if (activeApplication === "basis") {
         window.LinlabBasis.render();
+      } else if (activeApplication === "qkv") {
+        window.LinlabQKV.render();
+      } else if (activeApplication === "pca") {
+        window.LinlabPCA.render();
       }
     }
 
@@ -1999,6 +2094,8 @@
       if (activeApplication === "flow") window.LinlabMassFlow.render(now);
       if (activeApplication === "lr") window.LinlabLR.render(now);
       if (activeApplication === "basis") window.LinlabBasis.render(now);
+      if (activeApplication === "qkv") window.LinlabQKV.render(now);
+      if (activeApplication === "pca") window.LinlabPCA.render(now);
       paintActiveRanges();
       requestAnimationFrame(animate);
     }
@@ -4005,6 +4102,8 @@
       window.LinlabMassFlow.render();
       window.LinlabLR.render();
       window.LinlabBasis.render();
+      window.LinlabQKV.render();
+      window.LinlabPCA.render();
     }
 
     root.querySelectorAll("[data-application]").forEach(button => {
