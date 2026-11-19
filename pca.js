@@ -38,14 +38,19 @@
   };
 
   // ---------- Zufallswolken ----------
+  // Wirklich zufällig: Richtung und Streuung jeder Achse werden ausgewürfelt (0.3 bis 2.0),
+  // unabhängig davon, ob auf eine Gerade oder eine Ebene reduziert wird. Die Wolke kann also
+  // länglich, flach oder fast rund sein, und der kleinste Fehler kann auch gross sein.
+  const randomSpread = () => 0.3 + Math.random() * 1.7;
   function cloud2(n) {
     const phi = Math.random() * Math.PI;
     const d = [Math.cos(phi), Math.sin(phi)];
     const e = [-d[1], d[0]];
+    const sd = [randomSpread(), randomSpread()];
     const c = [(Math.random() - 0.5) * 1.2, (Math.random() - 0.5) * 1.2];
     return Array.from({ length: n }, () => {
-      const a = randn() * 1.9;
-      const b = randn() * 0.32;
+      const a = randn() * sd[0];
+      const b = randn() * sd[1];
       return [0, 1].map(j => round2(K.clamp(c[j] + a * d[j] + b * e[j], -VIEW2 + 0.2, VIEW2 - 0.2)));
     });
   }
@@ -54,23 +59,23 @@
     do { v = [randn(), randn(), randn()]; } while (len(v) < 1e-6);
     return unit(v);
   }
-  function cloud3(n, kind) {
+  function cloud3(n) {
     const u = randomUnit3();
     let w = randomUnit3();
     w = unit(sub(w, scale(u, dot(w, u))));
     const nrm = cross(u, w);
-    const sd = kind === "line" ? [2.2, 0.28, 0.28] : [2.2, 1.4, 0.2];
+    const sd = [randomSpread(), randomSpread(), randomSpread()];
     return Array.from({ length: n }, () => {
       const a = randn() * sd[0];
       const b = randn() * sd[1];
       const c = randn() * sd[2];
-      return [0, 1, 2].map(j => round2(a * u[j] + b * w[j] + c * nrm[j]));
+      return [0, 1, 2].map(j => round2(K.clamp(a * u[j] + b * w[j] + c * nrm[j], -6, 6)));
     });
   }
 
   const defaults = () => ({
     dim: 2, target: "line", count: 40, theta: 20, alpha: 30, beta: 25, errors: true,
-    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40, "line"), kind3: "line"
+    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40)
   });
   const state = defaults();
   const validPts = (list, d) => Array.isArray(list) && list.length <= MAX_POINTS
@@ -88,7 +93,7 @@
     state.yaw = K.num(s.yaw, -20, 20, state.yaw);
     state.pitch = K.num(s.pitch, -0.2, 1.4, state.pitch);
     if (validPts(s.points2, 2)) state.points2 = s.points2;
-    if (validPts(s.points3, 3) && ["line", "plane"].includes(s.kind3)) { state.points3 = s.points3; state.kind3 = s.kind3; }
+    if (validPts(s.points3, 3)) state.points3 = s.points3;
   })();
   const persist = () => saved.save(state);
 
@@ -621,7 +626,7 @@
   // ---------- Knöpfe ----------
   function newCloud() {
     if (state.dim === 2) state.points2 = cloud2(state.count);
-    else { state.points3 = cloud3(state.count, state.target); state.kind3 = state.target; }
+    else state.points3 = cloud3(state.count);
     stepAnim = null;
     stepCount = 0;
     lastStep = null;
@@ -629,7 +634,6 @@
   }
   els.dim.forEach(btn => btn.addEventListener("click", () => {
     state.dim = Number(btn.dataset.pcaDim);
-    if (state.dim === 3 && state.kind3 !== state.target) { state.points3 = cloud3(state.count, state.target); state.kind3 = state.target; }
     stepAnim = null;
     stepCount = 0;
     lastStep = null;
@@ -640,8 +644,6 @@
   els.target.forEach(btn => btn.addEventListener("click", () => {
     if (state.target === btn.dataset.pcaTarget) return;
     state.target = btn.dataset.pcaTarget;
-    state.points3 = cloud3(state.count, state.target);
-    state.kind3 = state.target;
     stepAnim = null;
     stepCount = 0;
     lastStep = null;
