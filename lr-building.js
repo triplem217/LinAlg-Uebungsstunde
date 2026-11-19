@@ -143,7 +143,6 @@
     #linlab-app .lr-system math { font-size: 19px; }
     #linlab-app .lr-system .lr-b { color: #c46335; }
     #linlab-app .lr-system .lr-x { color: var(--accent); }
-    #linlab-app.night-mode .lr-system .lr-b { color: #f0b07d; }
     #linlab-app .lr-readout {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -768,6 +767,17 @@
     lastNow = performance.now();
     render();
   });
+
+  const resetButton = root.querySelector("#lr-reset");
+  if (resetButton) {
+    resetButton.addEventListener("click", () => {
+      Object.assign(state, defaults);
+      syncControls();
+      persist();
+      toRest();
+      render();
+    });
+  }
 
   new ResizeObserver(() => { dirty = true; render(); }).observe(canvas.parentElement);
   syncControls();
