@@ -381,6 +381,8 @@
     if (fullPath) fullPath.visible = !cockpit;      // im Geschoss: keine Bahnkurve, nur die Kreise am Boden
     if (targetLine) targetLine.visible = !cockpit;
     if (dropLine) dropLine.visible = !cockpit;
+    if (trail) trail.visible = !cockpit;
+    if (gtrack) gtrack.visible = !cockpit;
     if (tgt) tgt.visible = state.vis.target;
     distMesh.visible = state.vis.target && tau >= 1;
   }
@@ -505,7 +507,8 @@
     [landRing, targetRing, targetPost].forEach(o => {
       if (!o) return;
       o.getWorldPosition(tmpV);
-      o.scale.setScalar(K.clamp(tmpV.distanceTo(cam.position) / 100, 0.005, 8));
+      // Etwa so gross wie das Geschoss im Bild, egal wie weit weg
+      o.scale.setScalar(K.clamp(tmpV.distanceTo(cam.position) / 45, 0.005, 12));
     });
   }
 
@@ -520,6 +523,7 @@
     projM.position.copy(P0);
     if (v.lengthSq() > 0) projM.quaternion.setFromUnitVectors(Y, v.normalize());
     projM.scale.setScalar(Math.max(1, dist / 16));
+    projM.visible = state.view !== "cockpit" && tau < 1;   // nach dem Aufschlag frei für Kreise und Distanz
     const n = Math.max(2, Math.floor(tau * N) + 1);
     trail.geometry.setDrawRange(0, n);
     gtrack.geometry.setDrawRange(0, n);
@@ -528,16 +532,27 @@
     dropG.attributes.position.needsUpdate = true;
     if (state.view === "cockpit") {
       // Im Geschoss: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
-      // obwohl das Geschoss geradeaus fliegt.
-      cam.position.copy(P0);
+      // obwohl das Geschoss geradeaus fliegt. Kurz vor dem Ziel bleibt die Kamera so weit weg stehen,
+      // dass beide Kreise im Bild bleiben, und schaut auf ihre Mitte.
+      const land = surf(p.A, p.D, 0.16 * p.u);
+      const goal = surf(p.A, p.D, 0.12 * p.u).applyAxisAngle(Y, th);
+      const mid = land.clone().add(goal).multiplyScalar(0.5);
+      const fit = Math.max(0.15, Math.tan(((fov * Math.PI) / 180) * 0.4) - 0.06);
+      const needed = Math.max(6, (land.distanceTo(goal) / 2) / fit);
+      // Schwebepunkt: hinter und über der Mitte, etwa auf der Anflugbahn (40° über dem Boden).
+      // Zwischen 1.3·needed und needed gleitet die Kamera weich vom Geschoss dorthin.
+      const away = P0.distanceTo(mid);
+      const back = new THREE.Vector3(-Math.sin(p.A), 0, Math.cos(p.A)).multiplyScalar(Math.cos(0.7)).add(new THREE.Vector3(0, Math.sin(0.7), 0));
+      const hover = mid.clone().addScaledVector(back, needed);
+      const glide = K.clamp((1.3 * needed - away) / (0.3 * needed), 0, 1);
+      cam.position.copy(P0).lerp(hover, glide * glide * (3 - 2 * glide));
       const gy = (-(cam.position.x ** 2 + cam.position.z ** 2) * 0.5) / p.Ru + 0.4;
       if (cam.position.y < gy) cam.position.y = gy;
-      const land = surf(p.A, p.D, 0);
-      const ahead = new THREE.Vector3(Math.sin(p.A), -0.35, -Math.cos(p.A)).normalize();
-      let dir = land.clone().sub(cam.position);
-      const remaining = dir.length();
-      dir = remaining > 1e-6 ? dir.normalize() : ahead.clone();
-      if (remaining < 6) dir.lerp(ahead, 1 - remaining / 6).normalize();
+      // Blickziel wandert beim Anflug vom Aufschlagpunkt zur Mitte beider Kreise
+      const blend = K.clamp(1 - (away - needed) / (2 * needed), 0, 1);
+      const focus = land.clone().lerp(mid, blend);
+      let dir = focus.sub(cam.position);
+      dir = dir.lengthSq() > 1e-12 ? dir.normalize() : new THREE.Vector3(Math.sin(p.A), -0.35, -Math.cos(p.A)).normalize();
       dir.applyAxisAngle(Y, lookYaw);
       const right = new THREE.Vector3().crossVectors(dir, Y);
       if (right.lengthSq() > 1e-9) dir.applyAxisAngle(right.normalize(), lookPitch);
