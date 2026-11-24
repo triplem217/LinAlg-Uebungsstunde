@@ -1,0 +1,664 @@
+(() => {
+  "use strict";
+
+  // Coriolis aus Sicht des Geschosses
+  // Zwei Ansichten: Verfolgerkamera von hinten oder Blick aus dem Geschoss.
+  // Das Geschoss fliegt raumfest geradeaus (Vakuum), die Erde dreht sich darunter um die Senkrechte
+  // mit der Winkelgeschwindigkeit Ω·sin(φ). Gezeigt wird nur diese Komponente der Erddrehung.
+  // Die Zahlen in der Live-Anzeige sind echt; im Bild sind Erddrehung (×k) und Höhe überhöht.
+  // Ursprünglich eine eigenständige Seite (three.js r128 vom CDN), hier auf das lokale three.js r164 umgestellt.
+
+  const THREE = window.THREE;
+  const K = window.LinlabKit;
+  const root = document.getElementById("linlab-app");
+  const panel = root.querySelector('[data-application-panel="coriolis"]');
+  const $ = id => root.querySelector(`#${id}`);
+  const saved = K.store("linlab-coriolis-v1");
+
+  // ---------- Physik und Konstanten ----------
+  const OM = 7.2921e-5;        // Erddrehung in rad/s
+  const RE = 6371000;          // Erdradius in m
+  const G = 9.81;
+  const N = 240;               // Stützpunkte der Flugbahn
+  const PLAY_SECONDS = 12;     // jeder Flug dauert im Bild 12 s
+  const SC = [
+    { name: "Scharfschütze", D: 1000, T: 1.5, k: 5000 },
+    { name: "Artillerie", D: 30000, T: 70, k: 100 },
+    { name: "Paris-Geschütz", D: 120000, T: 180, k: 50 }
+  ];
+  const COL = { sky: 0x0b1626, ground: 0x13211a, gmin: 0x22362a, gmaj: 0x3b5c46, amber: 0xef9f27, teal: 0x5dcaa5, coral: 0xf0997b };
+  const AZN = { 0: "Nord", 45: "Nordost", 90: "Ost", 135: "Südost", 180: "Süd", 225: "Südwest", 270: "West", 315: "Nordwest" };
+  const PMIN = (-55 * Math.PI) / 180;
+  const PMAX = (85 * Math.PI) / 180;
+  const FONT = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+
+  // Zahlen wie im Rest der Übungsstunde mit Dezimalpunkt
+  const nf = (x, d) => x.toFixed(d);
+  const fmtLen = m => {
+    const a = Math.abs(m);
+    if (a < 1) return `${nf(a * 100, 1)} cm`;
+    if (a < 10) return `${nf(a, 2)} m`;
+    if (a < 1000) return `${Math.round(a)} m`;
+    return `${nf(a / 1000, a < 1e5 ? 2 : 1)} km`;
+  };
+  const fmtAng = r => {
+    const d = (Math.abs(r) * 180) / Math.PI;
+    if (d < 1 / 60) return `${nf(d * 3600, d * 3600 < 10 ? 2 : 1)}″`;
+    if (d < 1) return `${nf(d * 60, 1)}′`;
+    return `${nf(d, 2)}°`;
+  };
+  const fmtK = k => (k < 10 ? nf(k, 1) : Math.round(k).toLocaleString("de-CH"));
+
+  // ---------- Zustand ----------
+  const defaults = () => ({ si: 1, ac: 100, lat: 47, az: 0, view: "chase", vis: { hud: true, stars: true, mm: true, target: true, compass: true } });
+  const state = defaults();
+  (() => {
+    const s = saved.load();
+    if (!s) return;
+    state.si = Math.round(K.num(s.si, 0, SC.length - 1, state.si));
+    state.ac = Math.round(K.num(s.ac, 0, 100, state.ac));
+    state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
+    state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
+    if (s.vis) Object.keys(state.vis).forEach(key => { state.vis[key] = K.bool(s.vis[key], state.vis[key]); });
+    state.view = K.oneOf(s.view, ["chase", "cockpit"], state.view);
+  })();
+  const persist = () => saved.save(state);
+
+  let tau = 0;
+  let playing = true;
+  let last = 0;
+  let p;
+  let trail;
+  let gtrack;
+  let tgt;
+  let dropG;
+  let yaw = 0;
+  let pitch = 0.2;
+  let dist = 16;
+  let auto = false;
+  // Blick aus dem Geschoss: Abweichung vom Blick auf den raumfesten Aufschlagpunkt und Bildwinkel
+  let lookYaw = 0;
+  let lookPitch = 0;
+  let fov = 60;
+  let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+  // ---------- Szene ----------
+  const W = $("cor-wrap");
+  const R = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
+  R.setPixelRatio(dpr);
+  R.setClearColor(COL.sky, 1);
+  R.domElement.className = "cor-gl";
+  W.insertBefore(R.domElement, W.firstChild);
+  const scene = new THREE.Scene();
+  scene.fog = new THREE.Fog(COL.sky, 500, 2500);
+  const cam = new THREE.PerspectiveCamera(55, 1, 0.05, 1e7);
+  const earth = new THREE.Group();
+  const inert = new THREE.Group();
+  scene.add(earth, inert);
+  const gS = new THREE.Group();
+  const gD = new THREE.Group();
+  const iS = new THREE.Group();
+  const iD = new THREE.Group();
+  earth.add(gS, gD);
+  inert.add(iS, iD);
+  const Y = new THREE.Vector3(0, 1, 0);
+  const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+  function params() {
+    const s = SC[state.si];
+    const lat = (state.lat * Math.PI) / 180;
+    const A = (state.az * Math.PI) / 180;
+    const k = Math.pow(s.k, state.ac / 100);
+    const vh = s.D / s.T;
+    const vz = (G * s.T) / 2;
+    const apex = (G * s.T * s.T) / 8;
+    const u = s.D / 100;          // Massstab: Meter pro Szeneneinheit
+    return { s, A, k, vh, vz, apex, u, hs: Math.max(1, (0.15 * s.D) / apex), Ru: RE / u, sl: Math.sin(lat) };
+  }
+  // Punkt auf der gekrümmten Erde: Richtung az (im Uhrzeigersinn ab Nord), Bodenabstand g, Höhe h
+  function surf(az, g, h) {
+    const b = g / RE;
+    const hor = (RE + h) * Math.sin(b);
+    return new THREE.Vector3((hor * Math.sin(az)) / p.u, (h * Math.cos(b) - 2 * RE * Math.sin(b / 2) ** 2) / p.u, (-hor * Math.cos(az)) / p.u);
+  }
+  const pl = (x, z, h) => surf(Math.atan2(x, -z), Math.hypot(x, z) * p.u, h);
+  const hgt = t => Math.max(0, p.vz * t - (G * t * t) / 2);
+  const pos = t => surf(p.A, p.vh * t, p.hs * hgt(t));
+  const theta = (t, k) => k * OM * p.sl * t;
+  const normalAt = (az, g) => surf(az, g, p.u).sub(surf(az, g, 0)).normalize();
+  const geo = pts => new THREE.BufferGeometry().setFromPoints(pts);
+
+  function clean(g) {
+    g.traverse(o => {
+      if (o.geometry && !o.isSprite) o.geometry.dispose();
+      if (o.material) {
+        if (o.material.map) o.material.map.dispose();
+        o.material.dispose();
+      }
+    });
+    g.clear();
+  }
+  function txt(s, css, size) {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const x = c.getContext("2d");
+    x.fillStyle = css;
+    x.font = `600 60px ${FONT}`;
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    x.fillText(s, 64, 66);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;   // seit three.js r152 nötig, sonst wirkt die Schrift blass
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, fog: false, transparent: true, depthWrite: false }));
+    sp.scale.set(size, size, 1);
+    return sp;
+  }
+  function grid(step, Rc, col) {
+    const v = [];
+    const n0 = Math.floor(Rc / step);
+    for (let i = -n0; i <= n0; i += 1) {
+      const c = i * step;
+      const L = Math.sqrt(Math.max(0, Rc * Rc - c * c));
+      const n = Math.max(2, Math.ceil((4 * L) / step));
+      for (let o = 0; o < 2; o += 1) {
+        let pr = null;
+        for (let j = 0; j <= n; j += 1) {
+          const w = -L + (2 * L * j) / n;
+          const q = o ? pl(c, w, 0.04 * p.u) : pl(w, c, 0.04 * p.u);
+          if (pr) v.push(pr.x, pr.y, pr.z, q.x, q.y, q.z);
+          pr = q;
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col }));
+  }
+  // Kompassring mit Strichen alle 5°; erdfest am Boden oder raumfest darüber
+  function ticks(Rr, col, css, isEarth) {
+    const grp = new THREE.Group();
+    const v = [];
+    const H = Rr * 0.05;
+    const Hs = Rr * 0.035;
+    const g = Rr * p.u;
+    const LB = ["N", "30", "60", "O", "120", "150", "S", "210", "240", "W", "300", "330"];
+    for (let d = 0; d < 360; d += 5) {
+      const a = (d * Math.PI) / 180;
+      const maj = d % 30 === 0;
+      const B = surf(a, g, 0);
+      const n = normalAt(a, g);
+      const tv = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const w = (Rr * (maj ? 0.0075 : 0.0035)) / 2;
+      const y0 = isEarth ? (maj ? 0 : 0.45 * H) : H;
+      const y1 = isEarth ? H : (maj ? 2 * H : 1.55 * H);
+      for (const [s, y] of [[-w, y0], [w, y0], [w, y1], [-w, y0], [w, y1], [-w, y1]]) {
+        const q = B.clone().addScaledVector(tv, s).addScaledVector(n, y);
+        v.push(q.x, q.y, q.z);
+      }
+      if (maj) {
+        const sp = txt(LB[d / 30], css, Hs);
+        sp.position.copy(isEarth
+          ? B.clone().addScaledVector(n, Hs * 0.5).addScaledVector(tv, Hs * 0.62 + w)
+          : B.clone().addScaledVector(n, 2 * H + Hs * 0.62));
+        grp.add(sp);
+      }
+    }
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    grp.add(new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, fog: false })));
+    return grp;
+  }
+  function ringAt(az, g, col, r0, r1) {
+    const P = surf(az, g, 0.12 * p.u);
+    const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 48), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
+    m.position.copy(P);
+    m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normalAt(az, g));
+    return m;
+  }
+
+  const stars = (() => {
+    const v = [];
+    const c = [];
+    let s = 7;
+    const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    const col = new THREE.Color();
+    for (let i = 0; i < 1400; i += 1) {
+      const z = rnd() * 1.1 - 0.1;
+      const ph = rnd() * Math.PI * 2;
+      const r = Math.sqrt(1 - z * z);
+      v.push(r * Math.cos(ph) * 1e5, z * 1e5, r * Math.sin(ph) * 1e5);
+      const b = 0.3 + 0.7 * rnd() ** 2;
+      col.setRGB(b, b, Math.min(1, b * 1.08), THREE.SRGBColorSpace);   // Helligkeit wie im Original
+      c.push(col.r, col.g, col.b);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    g.setAttribute("color", new THREE.Float32BufferAttribute(c, 3));
+    return new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, fog: false }));
+  })();
+  scene.add(stars);
+
+  const projM = new THREE.Group();
+  projM.add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 16), new THREE.MeshBasicMaterial({ color: COL.coral })));
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.5, 16), new THREE.MeshBasicMaterial({ color: 0xfaece7 }));
+  nose.position.y = 0.75;
+  projM.add(nose);
+  inert.add(projM);
+
+  function rebuildStatic() {
+    clean(gS);
+    clean(iS);
+    const Rc = Math.min(p.Ru * 0.5, 2500);
+    scene.fog.near = 500;
+    scene.fog.far = Rc;
+    const NR = 70;
+    const NS = 128;
+    const v = [0, 0, 0];
+    const ix = [];
+    for (let i = 1; i <= NR; i += 1) {
+      const r = Rc * Math.pow(i / NR, 1.7) * p.u;
+      for (let j = 0; j < NS; j += 1) {
+        const q = surf((j / NS) * 2 * Math.PI, r, 0);
+        v.push(q.x, q.y, q.z);
+      }
+    }
+    for (let j = 0; j < NS; j += 1) ix.push(0, 1 + j, 1 + ((j + 1) % NS));
+    for (let i = 1; i < NR; i += 1) {
+      const o = 1 + (i - 1) * NS;
+      const n = 1 + i * NS;
+      for (let j = 0; j < NS; j += 1) {
+        const k = (j + 1) % NS;
+        ix.push(o + j, n + j, n + k, o + j, n + k, o + k);
+      }
+    }
+    const gg = new THREE.BufferGeometry();
+    gg.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+    gg.setIndex(ix);
+    gS.add(new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: COL.ground, side: THREE.DoubleSide })));
+    gS.add(grid(10, 200, COL.gmin));
+    gS.add(grid(50, Rc, COL.gmaj));
+    gS.add(ticks(400, COL.teal, "#5DCAA5", true));
+    iS.add(ticks(400, COL.amber, "#EF9F27", false));
+    const ld = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshBasicMaterial({ color: 0xd3d1c7 }));
+    ld.rotation.x = -Math.PI / 2;
+    ld.position.y = 0.06;
+    gS.add(ld);
+  }
+
+  function rebuildDyn() {
+    p = params();
+    clean(gD);
+    clean(iD);
+    const pts = [];
+    const gt = [];
+    for (let i = 0; i <= N; i += 1) {
+      const t = (p.s.T * i) / N;
+      pts.push(pos(t));
+      gt.push(surf(p.A + theta(t, p.k), p.vh * t, 0.08 * p.u));
+    }
+    const full = new THREE.Line(geo(pts), new THREE.LineDashedMaterial({ color: COL.amber, dashSize: 1.6, gapSize: 1.2 }));
+    full.computeLineDistances();
+    iD.add(full);
+    trail = new THREE.Line(geo(pts), new THREE.LineBasicMaterial({ color: COL.coral }));
+    iD.add(trail);
+    gtrack = new THREE.Line(geo(gt), new THREE.LineBasicMaterial({ color: COL.coral }));
+    gD.add(gtrack);
+    iD.add(ringAt(p.A, p.s.D, COL.coral, 1.1, 1.6));
+    tgt = new THREE.Group();
+    tgt.add(ringAt(p.A, p.s.D, COL.teal, 1.8, 2.5));
+    const b = surf(p.A, p.s.D, 0);
+    const n = normalAt(p.A, p.s.D);
+    tgt.add(new THREE.Line(geo([b, b.clone().addScaledVector(n, 6)]), new THREE.LineBasicMaterial({ color: COL.teal })));
+    const il = [];
+    for (let i = 0; i <= 60; i += 1) il.push(surf(p.A, (p.s.D * i) / 60, 0.06 * p.u));
+    const ln = new THREE.Line(geo(il), new THREE.LineDashedMaterial({ color: COL.teal, dashSize: 1.6, gapSize: 1.2 }));
+    ln.computeLineDistances();
+    tgt.add(ln);
+    gD.add(tgt);
+    dropG = new THREE.BufferGeometry();
+    dropG.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(6), 3));
+    const dl = new THREE.Line(dropG, new THREE.LineBasicMaterial({ color: COL.coral, transparent: true, opacity: 0.45 }));
+    dl.frustumCulled = false;
+    iD.add(dl);
+    applyVis();
+    labels();
+  }
+
+  // ---------- Bedienelemente ----------
+  const els = {
+    status: $("cor-status"),
+    hud: $("cor-hud"),
+    hint: $("cor-hint"),
+    mm: $("cor-mm"),
+    scen: [...root.querySelectorAll("[data-cor-s]")],
+    play: $("cor-play"),
+    tm: $("cor-tm"),
+    tmO: $("cor-tmO"),
+    cy: $("cor-cy"),
+    cyO: $("cor-cyO"),
+    cp: $("cor-cp"),
+    cpO: $("cor-cpO"),
+    cd: $("cor-cd"),
+    cdO: $("cor-cdO"),
+    auto: $("cor-auto"),
+    view: [...root.querySelectorAll("[data-cor-view]")],
+    chaseControls: $("cor-chase-controls"),
+    camReset: $("cor-camreset"),
+    ac: $("cor-ac"),
+    acO: $("cor-acO"),
+    lat: $("cor-lat"),
+    latO: $("cor-latO"),
+    az: $("cor-az"),
+    azO: $("cor-azO"),
+    vis: [...root.querySelectorAll("[data-cor-t]")],
+    reset: $("cor-reset")
+  };
+  const ICON_PLAY = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>';
+  const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1" fill="currentColor"/></svg>';
+
+  function camUI() {
+    const d = Math.round((wrapA(yaw) * 180) / Math.PI);
+    const ad = Math.abs(d);
+    els.cy.value = d;
+    els.cyO.textContent = ad <= 25 ? "hinten" : ad >= 155 ? "vorne" : ad >= 65 && ad <= 115 ? (d > 0 ? "links" : "rechts") : `${ad < 90 ? "hinten " : "vorne "}${d > 0 ? "links" : "rechts"}`;
+    const pd = Math.round((pitch * 180) / Math.PI);
+    els.cp.value = pd;
+    els.cpO.textContent = `${pd}°`;
+    els.cd.value = Math.round((100 * Math.log(dist / 3)) / Math.log(200));
+    if (p) els.cdO.textContent = fmtLen(dist * p.u);
+  }
+  function syncView() {
+    const cockpit = state.view === "cockpit";
+    els.view.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corView === state.view)));
+    els.chaseControls.hidden = cockpit;
+    els.hint.textContent = cockpit ? "Ziehen zum Umsehen · Mausrad zum Zoomen" : "Ziehen zum Drehen · Mausrad zum Zoomen";
+    projM.visible = !cockpit;
+  }
+  function setAuto(v) {
+    auto = v;
+    els.auto.setAttribute("aria-pressed", String(v));
+  }
+  function setPlay(v) {
+    playing = v;
+    els.play.innerHTML = v ? ICON_PAUSE : ICON_PLAY;
+    els.play.setAttribute("aria-label", v ? "Pause" : "Abspielen");
+    els.play.title = v ? "Pause" : "Abspielen";
+  }
+  function applyVis() {
+    iS.visible = state.vis.compass;
+    els.hud.hidden = !state.vis.hud;
+    stars.visible = state.vis.stars;
+    els.mm.hidden = !state.vis.mm;
+    if (tgt) tgt.visible = state.vis.target;
+  }
+  function labels() {
+    const l = state.lat;
+    els.latO.textContent = `${Math.abs(l)}°${l > 0 ? " N" : l < 0 ? " S" : ""}`;
+    els.azO.textContent = AZN[state.az] || `${state.az}°`;
+    els.acO.textContent = `×${fmtK(p.k)}`;
+    els.status.textContent = `${p.s.name} · ${p.s.D / 1000} km`;
+    els.scen.forEach(btn => btn.setAttribute("aria-pressed", String(Number(btn.dataset.corS) === state.si)));
+    syncView();
+    els.vis.forEach(input => { input.checked = state.vis[input.dataset.corT]; });
+    els.ac.value = state.ac;
+    els.lat.value = state.lat;
+    els.az.value = state.az;
+    camUI();
+  }
+
+  function hud(t, thv) {
+    if (!state.vis.hud) return;
+    const h = hgt(t);
+    const sp = Math.hypot(p.vh, p.vz - G * t);
+    const th = theta(t, 1);
+    const dv = p.vh * t * th;
+    const m = '<span class="cor-dim">';
+    els.hud.innerHTML = `Zeit ${nf(t, t < 10 ? 2 : 1)} / ${nf(p.s.T, 1)} s<br>`
+      + `Höhe ${fmtLen(h)}${p.hs > 1 ? ` ${m}(Bild ${Math.round(p.hs)}× höher)</span>` : ""}<br>`
+      + `Tempo ${Math.round(sp)} m/s<br>`
+      + `Erddrehung ${fmtAng(th)} ${m}· im Bild ${nf((Math.abs(thv) * 180) / Math.PI, 1)}°</span><br>`
+      + `Ablenkung ${fmtLen(dv)}${dv > 1e-9 ? " rechts" : dv < -1e-9 ? " links" : ""}`;
+  }
+  function drawMM(t, th) {
+    if (!state.vis.mm) return;
+    const cv = els.mm;
+    const S = cv.width;
+    const x = cv.getContext("2d");
+    x.clearRect(0, 0, S, S);
+    x.fillStyle = "rgba(8,16,28,0.78)";
+    x.fillRect(0, 0, S, S);
+    const D = p.s.D;
+    const sc = (S * 0.74) / D;
+    const ox = S / 2;
+    const oy = S * 0.88;
+    const tp = (g, d) => [ox + g * Math.sin(d) * sc, oy - g * Math.cos(d) * sc];
+    x.lineWidth = 1.5 * dpr;
+    x.lineCap = "round";
+    x.setLineDash([4 * dpr, 3 * dpr]);
+    x.strokeStyle = "#5DCAA5";
+    x.beginPath();
+    x.moveTo(ox, oy);
+    x.lineTo(...tp(D, 0));
+    x.stroke();
+    x.strokeStyle = "#EF9F27";
+    x.beginPath();
+    x.moveTo(ox, oy);
+    x.lineTo(...tp(D * 1.08, th));
+    x.stroke();
+    x.setLineDash([]);
+    if (state.vis.target) {
+      x.strokeStyle = "#5DCAA5";
+      x.beginPath();
+      x.arc(...tp(D, 0), 4 * dpr, 0, 7);
+      x.stroke();
+    }
+    x.strokeStyle = "#F0997B";
+    x.beginPath();
+    for (let i = 0; i <= 80; i += 1) {
+      const ti = (t * i) / 80;
+      const q = tp(p.vh * ti, theta(ti, p.k));
+      if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
+    }
+    x.stroke();
+    const c = tp(p.vh * t, th);
+    x.fillStyle = "#F0997B";
+    x.beginPath();
+    x.arc(c[0], c[1], 3.5 * dpr, 0, 7);
+    x.fill();
+    x.fillStyle = "#D3D1C7";
+    x.beginPath();
+    x.arc(ox, oy, 2.5 * dpr, 0, 7);
+    x.fill();
+  }
+
+  function draw() {
+    const t = tau * p.s.T;
+    const th = theta(t, p.k);
+    earth.rotation.y = th;
+    const P0 = pos(t);
+    const e = p.s.T * 0.002;
+    const a = pos(Math.max(0, t - e));
+    const v = pos(Math.min(p.s.T, t + e)).sub(a);
+    projM.position.copy(P0);
+    if (v.lengthSq() > 0) projM.quaternion.setFromUnitVectors(Y, v.normalize());
+    projM.scale.setScalar(Math.max(1, dist / 16));
+    const n = Math.max(2, Math.floor(tau * N) + 1);
+    trail.geometry.setDrawRange(0, n);
+    gtrack.geometry.setDrawRange(0, n);
+    const gb = surf(p.A, p.vh * t, 0.08 * p.u);
+    dropG.attributes.position.array.set([P0.x, P0.y, P0.z, gb.x, gb.y, gb.z]);
+    dropG.attributes.position.needsUpdate = true;
+    if (state.view === "cockpit") {
+      // Im Geschoss: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
+      // obwohl das Geschoss geradeaus fliegt.
+      cam.position.copy(P0);
+      const gy = (-(cam.position.x ** 2 + cam.position.z ** 2) * 0.5) / p.Ru + 0.4;
+      if (cam.position.y < gy) cam.position.y = gy;
+      const land = surf(p.A, p.s.D, 0);
+      const ahead = new THREE.Vector3(Math.sin(p.A), 0, -Math.cos(p.A));
+      let dir = land.clone().sub(cam.position);
+      const remaining = dir.length();
+      dir = remaining > 1e-6 ? dir.normalize() : ahead.clone().setY(-0.35).normalize();
+      if (remaining < 6) dir.lerp(ahead.clone().setY(-0.35).normalize(), 1 - remaining / 6).normalize();
+      dir.applyAxisAngle(Y, lookYaw);
+      const right = new THREE.Vector3().crossVectors(dir, Y);
+      if (right.lengthSq() > 1e-9) dir.applyAxisAngle(right.normalize(), lookPitch);
+      if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
+      cam.lookAt(cam.position.clone().add(dir));
+    } else {
+      if (cam.fov !== 55) { cam.fov = 55; cam.updateProjectionMatrix(); }
+      const f = new THREE.Vector3(Math.sin(p.A + yaw), 0, -Math.cos(p.A + yaw));
+      cam.position.copy(P0).addScaledVector(f, -dist * Math.cos(pitch));
+      cam.position.y += dist * Math.sin(pitch);
+      const gy = (-(cam.position.x ** 2 + cam.position.z ** 2) * 0.5) / p.Ru + 0.4;
+      if (cam.position.y < gy) cam.position.y = gy;
+      cam.lookAt(P0);
+    }
+    stars.position.copy(cam.position);
+    R.render(scene, cam);
+    hud(t, th);
+    drawMM(t, th);
+    els.tmO.textContent = `${nf(t, t < 10 ? 2 : 0)} s`;
+  }
+
+  function resize() {
+    const w = W.clientWidth;
+    const h = W.clientHeight;
+    if (!w || !h) return false;
+    // Pixeldichte neu lesen: Beim Wechsel auf den Beamer kann sie sich ändern.
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (R.getPixelRatio() !== dpr) R.setPixelRatio(dpr);
+    R.setSize(w, h, false);
+    cam.aspect = w / h;
+    cam.updateProjectionMatrix();
+    els.mm.width = els.mm.height = Math.round(112 * dpr);
+    return true;
+  }
+  let sized = false;
+
+  function render(now = performance.now()) {
+    if (panel.hidden || !root.classList.contains("applications-active")) { last = 0; return; }
+    if (!sized || Math.min(window.devicePixelRatio || 1, 2) !== dpr) sized = resize();
+    if (!sized) return;
+    // Zeitschritt nie negativ: Die Seite ruft render() aus der Animationsschleife und aus Klicks auf,
+    // deren Zeitstempel leicht versetzt sein können.
+    const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
+    last = Math.max(last, now);
+    if (playing) {
+      tau = Math.min(1, Math.max(0, tau + dt / PLAY_SECONDS));
+      els.tm.value = Math.round(tau * 1000);
+      if (tau >= 1) setPlay(false);
+    }
+    if (auto && state.view === "chase") {
+      yaw += dt * 0.35;
+      camUI();
+    }
+    draw();
+  }
+
+  // ---------- Maus und Finger ----------
+  const ptrs = new Map();
+  let pinch0 = 0;
+  let dist0 = 0;
+  let fov0 = 60;
+  const clampD = d => Math.min(600, Math.max(3, d));
+  W.addEventListener("pointerdown", e => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    W.setPointerCapture(e.pointerId);
+    setAuto(false);
+    els.hint.hidden = true;
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (ptrs.size === 2) {
+      const q = [...ptrs.values()];
+      pinch0 = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]);
+      dist0 = dist;
+      fov0 = fov;
+    }
+  });
+  W.addEventListener("pointermove", e => {
+    if (!ptrs.has(e.pointerId)) return;
+    const pr = ptrs.get(e.pointerId);
+    if (ptrs.size === 1) {
+      if (state.view === "cockpit") {
+        lookYaw += (e.clientX - pr[0]) * 0.004;
+        lookPitch = Math.min(1.3, Math.max(-1.3, lookPitch + (e.clientY - pr[1]) * 0.004));
+      } else {
+        yaw -= (e.clientX - pr[0]) * 0.008;
+        pitch = Math.min(PMAX, Math.max(PMIN, pitch + (e.clientY - pr[1]) * 0.006));
+      }
+    }
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (ptrs.size === 2 && pinch0 > 0) {
+      const q = [...ptrs.values()];
+      const ratio = pinch0 / Math.max(1, Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]));
+      if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov0 * ratio));
+      else dist = clampD(dist0 * ratio);
+    }
+    camUI();
+  });
+  const up = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
+  W.addEventListener("pointerup", up);
+  W.addEventListener("pointercancel", up);
+  W.addEventListener("lostpointercapture", up);
+  W.addEventListener("wheel", e => {
+    e.preventDefault();
+    if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov * Math.exp(e.deltaY * 0.001)));
+    else dist = clampD(dist * Math.exp(e.deltaY * 0.001));
+    camUI();
+  }, { passive: false });
+
+  els.cy.addEventListener("input", () => { yaw = (Number(els.cy.value) * Math.PI) / 180; setAuto(false); camUI(); });
+  els.cp.addEventListener("input", () => { pitch = (Number(els.cp.value) * Math.PI) / 180; camUI(); });
+  els.cd.addEventListener("input", () => { dist = 3 * Math.pow(200, Number(els.cd.value) / 100); camUI(); });
+  els.auto.addEventListener("click", () => setAuto(!auto));
+  els.view.forEach(btn => btn.addEventListener("click", () => {
+    state.view = btn.dataset.corView;
+    setAuto(false);
+    syncView();
+    persist();
+  }));
+  const resetCamera = () => { yaw = 0; pitch = 0.2; dist = 16; lookYaw = 0; lookPitch = 0; fov = 60; setAuto(false); camUI(); };
+  els.camReset.addEventListener("click", resetCamera);
+
+  function startScenario(si) {
+    state.si = si;
+    state.ac = 100;
+    tau = 0;
+    p = params();
+    rebuildStatic();
+    rebuildDyn();
+    setPlay(true);
+    persist();
+  }
+  els.scen.forEach(btn => btn.addEventListener("click", () => startScenario(Number(btn.dataset.corS))));
+  [["lat", els.lat], ["az", els.az], ["ac", els.ac]].forEach(([key, input]) => {
+    input.addEventListener("input", () => {
+      state[key] = Number(input.value);
+      rebuildDyn();
+      persist();
+    });
+  });
+  els.tm.addEventListener("input", () => { tau = Number(els.tm.value) / 1000; setPlay(false); });
+  els.play.addEventListener("click", () => {
+    if (!playing && tau >= 1) tau = 0;
+    setPlay(!playing);
+  });
+  els.vis.forEach(input => input.addEventListener("change", () => {
+    state.vis[input.dataset.corT] = input.checked;
+    applyVis();
+    persist();
+  }));
+  els.reset.addEventListener("click", () => {
+    Object.assign(state, defaults());
+    resetCamera();
+    els.hint.hidden = false;
+    startScenario(state.si);
+  });
+
+  p = params();
+  rebuildStatic();
+  rebuildDyn();
+  setPlay(true);
+  new ResizeObserver(() => { sized = resize(); }).observe(W);
+  window.LinlabCoriolis = { render };
+})();

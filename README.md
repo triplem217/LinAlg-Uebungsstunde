@@ -13,6 +13,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | Transformer: Q, K, V | Verrauschte Punkte um den Einheitskreis unter drei 2×2-Matrizen, Bild als Ebene oder Gerade |
 | PCA: Hauptrichtungen | Punktwolke in 2D oder 3D, Richtungen per Winkel, Fehler minimieren Schritt für Schritt |
+| Coriolis: Geschoss | Geschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, drei Szenarien) |
 
 ## Starten
 
@@ -55,6 +56,7 @@ basis-change.js     Basiswechsel
 linlab-kit.js       gemeinsame Zeichen- und Rechenhilfen für Transformer und PCA
 transformer.js      Transformer: Q, K, V
 pca.js              PCA: Hauptrichtungen
+coriolis.js         Coriolis: Geschoss
 vendor/three/       three.js r164 (MIT-Lizenz) für die 3D-Ansicht, siehe vendor/three/README.md
 vendor/fonts/       Schrift Inter (SIL Open Font License, siehe OFL-Inter.txt)
 ```
