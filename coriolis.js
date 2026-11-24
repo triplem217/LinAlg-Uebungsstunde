@@ -70,6 +70,9 @@
   let gtrack;
   let fullPath;
   let tgt;
+  let landRing;
+  let targetRing;
+  let targetPost;
   let targetLine;
   let dropLine;
   let dropG;
@@ -311,12 +314,17 @@
     iD.add(trail);
     gtrack = new THREE.Line(geo(gt), new THREE.LineBasicMaterial({ color: COL.coral }));
     gD.add(gtrack);
-    iD.add(ringAt(p.A, p.D, COL.coral, 0.16));
+    landRing = ringAt(p.A, p.D, COL.coral, 0.16);
+    iD.add(landRing);
     tgt = new THREE.Group();
-    tgt.add(ringAt(p.A, p.D, COL.teal, 0.12));
+    targetRing = ringAt(p.A, p.D, COL.teal, 0.12);
+    tgt.add(targetRing);
     const b = surf(p.A, p.D, 0);
     const n = normalAt(p.A, p.D);
-    tgt.add(new THREE.Line(geo([b, b.clone().addScaledVector(n, 6)]), new THREE.LineBasicMaterial({ color: COL.teal })));
+    targetPost = new THREE.Group();
+    targetPost.position.copy(b);
+    targetPost.add(new THREE.Line(geo([new THREE.Vector3(), n.clone().multiplyScalar(6)]), new THREE.LineBasicMaterial({ color: COL.teal })));
+    tgt.add(targetPost);
     const il = [];
     for (let i = 0; i <= 60; i += 1) il.push(surf(p.A, (p.D * i) / 60, 0.06 * p.u));
     targetLine = new THREE.Line(geo(il), new THREE.LineDashedMaterial({ color: COL.teal, dashSize: 1.6, gapSize: 1.2 }));
@@ -374,7 +382,7 @@
     if (targetLine) targetLine.visible = !cockpit;
     if (dropLine) dropLine.visible = !cockpit;
     if (tgt) tgt.visible = state.vis.target;
-    distMesh.visible = state.vis.target;
+    distMesh.visible = state.vis.target && tau >= 1;
   }
   function syncView() {
     const cockpit = state.view === "cockpit";
@@ -415,7 +423,7 @@
       + `Tempo ${Math.round(sp)} m/s<br>`
       + `Erddrehung ${fmtDeg(th)} ${m}· im Bild ${nf((Math.abs(thv) * 180) / Math.PI, 1)}°</span><br>`
       + `Ablenkung ${fmtLen(dv)}${dv > 1e-9 ? " rechts" : dv < -1e-9 ? " links" : ""}`
-      + (state.vis.target ? `<br><span style="color:${DIST_CSS}">Distanz zum Ziel ${fmtLen(realDistance(t))}</span>` : "");
+      + (state.vis.target && tau >= 1 ? `<br><span style="color:${DIST_CSS}">Distanz zum Ziel ${fmtLen(realDistance(t))}</span>` : "");
   }
   function drawMM(t, th) {
     if (!state.vis.mm) return;
@@ -446,11 +454,13 @@
     x.setLineDash([]);
     const c = tp(p.vh * t, th);
     if (state.vis.target) {
-      x.strokeStyle = DIST_CSS;
-      x.beginPath();
-      x.moveTo(c[0], c[1]);
-      x.lineTo(...tp(D, 0));
-      x.stroke();
+      if (tau >= 1) {
+        x.strokeStyle = DIST_CSS;
+        x.beginPath();
+        x.moveTo(c[0], c[1]);
+        x.lineTo(...tp(D, 0));
+        x.stroke();
+      }
       x.strokeStyle = "#5DCAA5";
       x.beginPath();
       x.arc(...tp(D, 0), 4 * dpr, 0, 7);
@@ -474,17 +484,29 @@
     x.fill();
   }
 
+  // Enddistanz zum Ziel: erst nach dem Aufschlag, als Band vom Aufschlagpunkt zum Ziel
   function updateDistance(t, th) {
+    distMesh.visible = state.vis.target && tau >= 1;
     if (!distMesh.visible) return;
-    const a = surf(p.A, p.vh * t, 0.2 * p.u);                    // Geschoss am Boden (raumfest)
+    const a = surf(p.A, p.vh * t, 0.2 * p.u);                    // Aufschlagpunkt (raumfest)
     const b = surf(p.A, p.D, 0.2 * p.u).applyAxisAngle(Y, th);   // Ziel, dreht mit der Erde
     const d = b.clone().sub(a);
     const w = new THREE.Vector3().crossVectors(d, Y);
     if (w.lengthSq() < 1e-9) w.set(1, 0, 0);
-    w.normalize().multiplyScalar(state.view === "cockpit" ? 0.35 : 0.28 * Math.max(1, dist / 16));
+    const mid = a.clone().add(b).multiplyScalar(0.5);
+    w.normalize().multiplyScalar(K.clamp(mid.distanceTo(cam.position) * 0.004, 0.01, 3));
     const arr = distG.attributes.position.array;
     [a.clone().add(w), a.clone().sub(w), b.clone().sub(w), b.clone().add(w)].forEach((q, i) => arr.set([q.x, q.y, q.z], i * 3));
     distG.attributes.position.needsUpdate = true;
+  }
+
+  const tmpV = new THREE.Vector3();
+  function scaleMarkers() {
+    [landRing, targetRing, targetPost].forEach(o => {
+      if (!o) return;
+      o.getWorldPosition(tmpV);
+      o.scale.setScalar(K.clamp(tmpV.distanceTo(cam.position) / 100, 0.005, 8));
+    });
   }
 
   function draw() {
@@ -504,7 +526,6 @@
     const gb = surf(p.A, p.vh * t, 0.08 * p.u);
     dropG.attributes.position.array.set([P0.x, P0.y, P0.z, gb.x, gb.y, gb.z]);
     dropG.attributes.position.needsUpdate = true;
-    updateDistance(t, th);
     if (state.view === "cockpit") {
       // Im Geschoss: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
       // obwohl das Geschoss geradeaus fliegt.
@@ -531,6 +552,8 @@
       if (cam.position.y < gy) cam.position.y = gy;
       cam.lookAt(P0);
     }
+    updateDistance(t, th);
+    scaleMarkers();
     stars.position.copy(cam.position);
     R.render(scene, cam);
     hud(t, th);
