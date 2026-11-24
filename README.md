@@ -13,7 +13,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | Transformer: Q, K, V | Verrauschte Punkte um den Einheitskreis unter drei 2×2-Matrizen, Bild als Ebene oder Gerade |
 | PCA: Hauptrichtungen | Punktwolke in 2D oder 3D, Richtungen per Winkel, Fehler minimieren Schritt für Schritt |
-| Coriolis: Geschoss | Geschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, drei Szenarien) |
+| Coriolis: Geschoss | Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, von hinten oder im Geschoss) |
 
 ## Starten
 

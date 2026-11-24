@@ -1468,16 +1468,24 @@
       display: flex;
       flex-wrap: wrap;
       gap: 6px 18px;
-      padding: 11px 16px;
+      padding: 10px 16px;
       border-top: 1px solid var(--line);
       background: var(--panel-2);
       color: var(--muted);
       font-size: 13px;
     }
     #linlab-app .cor-legend i { display: inline-block; width: 16px; height: 4px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
-    #linlab-app .cor-scenarios .quiet-btn { padding-inline: 4px; font-size: 12px; }
-    #linlab-app .cor-time { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 12px; align-items: end; }
-    #linlab-app .cor-time .primary-btn { padding: 0; height: 38px; }
+    /* Kompakte Seitenspalte: alles ohne Scrollen einstellbar */
+    #linlab-app .cor-side { padding: 14px 16px; gap: 12px; }
+    #linlab-app .cor-side .application-control-section { gap: 6px; padding-top: 10px; }
+    #linlab-app .cor-side .application-control-section:first-child { padding-top: 0; }
+    #linlab-app .cor-side .application-range { gap: 0; }
+    #linlab-app .cor-side .application-range div { font-size: 12.5px; }
+    #linlab-app .cor-side .lk-segment .quiet-btn { min-height: 30px; }
+    #linlab-app .cor-time { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: end; }
+    #linlab-app .cor-time .primary-btn { padding: 0; height: 34px; min-height: 34px; }
+    #linlab-app .cor-switches { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 18px; }
+    #linlab-app .cor-switches .checkbox-line { margin: 3px 0; font-size: 12.5px; }
 
     /* Weicher Übergang beim Wechsel der Anwendung */
     @keyframes linlabAppIn {
@@ -1928,25 +1936,18 @@
             <span><i style="background:#ef9f27"></i>raumfest: ursprüngliche Ausrichtung</span>
             <span><i style="background:#5dcaa5"></i>erdfest: dreht mit, Ziel</span>
             <span><i style="background:#f0997b"></i>Geschoss und Spur am Boden</span>
+            <span><i style="background:#c3a6ff"></i>Distanz zum Ziel</span>
           </div>
         </section>
 
-        <aside class="application-side">
-          <section class="application-control-section">
-            <h3>Szenario</h3>
-            <div class="lk-segment cor-scenarios" role="group" aria-label="Szenario">
-              <button class="quiet-btn" type="button" data-cor-s="0" aria-pressed="false">Scharfschütze</button>
-              <button class="quiet-btn" type="button" data-cor-s="1" aria-pressed="true">Artillerie</button>
-              <button class="quiet-btn" type="button" data-cor-s="2" aria-pressed="false">Paris-Geschütz</button>
-            </div>
-          </section>
-
+        <aside class="application-side cor-side">
           <section class="application-control-section">
             <h3>Flug</h3>
             <div class="cor-time">
               <button class="primary-btn" id="cor-play" type="button" aria-label="Abspielen" title="Abspielen"></button>
               <label class="application-range"><div>Zeit <output id="cor-tmO">0 s</output></div><input id="cor-tm" type="range" min="0" max="1000" step="1" value="0"></label>
             </div>
+            <label class="application-range"><div>Schussweite <output id="cor-distO"></output></div><input id="cor-dist" type="range" min="5" max="50" step="1" value="30"></label>
           </section>
 
           <section class="application-control-section">
@@ -1962,24 +1963,17 @@
               <button class="quiet-btn" type="button" data-cor-view="chase" aria-pressed="true">Von hinten</button>
               <button class="quiet-btn" type="button" data-cor-view="cockpit" aria-pressed="false">Im Geschoss</button>
             </div>
-            <div class="lk-sliders" id="cor-chase-controls">
-            <label class="application-range"><div>Richtung <output id="cor-cyO"></output></div><input id="cor-cy" type="range" min="-180" max="180" step="1" value="0"></label>
-            <label class="application-range"><div>Höhe <output id="cor-cpO"></output></div><input id="cor-cp" type="range" min="-55" max="85" step="1" value="11"></label>
-            <label class="application-range"><div>Abstand <output id="cor-cdO"></output></div><input id="cor-cd" type="range" min="0" max="100" step="1" value="32"></label>
-            <div class="lk-buttons">
-              <button class="quiet-btn" id="cor-auto" type="button" aria-pressed="false">Auto-Orbit</button>
-            </div>
-            </div>
-            <button class="quiet-btn" id="cor-camreset" type="button">Kamera zurücksetzen</button>
           </section>
 
           <section class="application-control-section">
             <h3>Anzeige</h3>
-            <label class="checkbox-line" for="cor-t-hud">Live-Anzeigen<input id="cor-t-hud" data-cor-t="hud" type="checkbox" checked></label>
-            <label class="checkbox-line" for="cor-t-compass">Raumfester Kompass<input id="cor-t-compass" data-cor-t="compass" type="checkbox" checked></label>
-            <label class="checkbox-line" for="cor-t-stars">Sternenhimmel<input id="cor-t-stars" data-cor-t="stars" type="checkbox" checked></label>
-            <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox" checked></label>
-            <label class="checkbox-line" for="cor-t-target">Ziel am Boden<input id="cor-t-target" data-cor-t="target" type="checkbox" checked></label>
+            <div class="cor-switches">
+              <label class="checkbox-line" for="cor-t-hud">Live-Anzeigen<input id="cor-t-hud" data-cor-t="hud" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-compass">Raumfester Kompass<input id="cor-t-compass" data-cor-t="compass" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-stars">Sternenhimmel<input id="cor-t-stars" data-cor-t="stars" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-target">Ziel und Distanz<input id="cor-t-target" data-cor-t="target" type="checkbox" checked></label>
+            </div>
           </section>
         </aside>
       </div>
@@ -2038,7 +2032,7 @@
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./transformer.js?v=2026-11-19-3"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-24-4"></script>
+  <script src="./coriolis.js?v=2026-11-24-5"></script>
   <script>
   (() => {
     "use strict";

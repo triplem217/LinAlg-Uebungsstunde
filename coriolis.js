@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  // Coriolis aus Sicht des Geschosses
+  // Coriolis aus Sicht des Geschosses (Artillerie)
   // Zwei Ansichten: Verfolgerkamera von hinten oder Blick aus dem Geschoss.
   // Das Geschoss fliegt raumfest geradeaus (Vakuum), die Erde dreht sich darunter um die Senkrechte
   // mit der Winkelgeschwindigkeit Ω·sin(φ). Gezeigt wird nur diese Komponente der Erddrehung.
@@ -13,7 +13,7 @@
   const root = document.getElementById("linlab-app");
   const panel = root.querySelector('[data-application-panel="coriolis"]');
   const $ = id => root.querySelector(`#${id}`);
-  const saved = K.store("linlab-coriolis-v1");
+  const saved = K.store("linlab-coriolis-v2");
 
   // ---------- Physik und Konstanten ----------
   const OM = 7.2921e-5;        // Erddrehung in rad/s
@@ -21,46 +21,44 @@
   const G = 9.81;
   const N = 240;               // Stützpunkte der Flugbahn
   const PLAY_SECONDS = 12;     // jeder Flug dauert im Bild 12 s
-  const SC = [
-    { name: "Scharfschütze", D: 1000, T: 1.5, k: 5000 },
-    { name: "Artillerie", D: 30000, T: 70, k: 100 },
-    { name: "Paris-Geschütz", D: 120000, T: 180, k: 50 }
-  ];
-  const COL = { sky: 0x0b1626, ground: 0x13211a, gmin: 0x22362a, gmaj: 0x3b5c46, amber: 0xef9f27, teal: 0x5dcaa5, coral: 0xf0997b };
+  // Artillerie: 30 km in 70 s. Bei anderer Schussweite bleibt der Abschusswinkel gleich, also T ∝ √D.
+  const BASE = { D: 30000, T: 70 };
+  const K_MAX = 100;           // stärkste Überhöhung der Erddrehung im Bild
+  const COL = { sky: 0x0b1626, ground: 0x13211a, gmin: 0x22362a, gmaj: 0x3b5c46, amber: 0xef9f27, teal: 0x5dcaa5, coral: 0xf0997b, dist: 0xc3a6ff };
+  const DIST_CSS = "#c3a6ff";
+  const RING = [1.6, 2.3];     // gleicher Radius für Ziel und Aufschlagpunkt
   const AZN = { 0: "Nord", 45: "Nordost", 90: "Ost", 135: "Südost", 180: "Süd", 225: "Südwest", 270: "West", 315: "Nordwest" };
   const PMIN = (-55 * Math.PI) / 180;
   const PMAX = (85 * Math.PI) / 180;
   const FONT = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
-  // Zahlen wie im Rest der Übungsstunde mit Dezimalpunkt
   const nf = (x, d) => x.toFixed(d);
   const fmtLen = m => {
     const a = Math.abs(m);
     if (a < 1) return `${nf(a * 100, 1)} cm`;
     if (a < 10) return `${nf(a, 2)} m`;
     if (a < 1000) return `${Math.round(a)} m`;
-    return `${nf(a / 1000, a < 1e5 ? 2 : 1)} km`;
+    return `${nf(a / 1000, 2)} km`;
   };
-  const fmtAng = r => {
+  // Winkel in Grad, mit genug Stellen auch für kleine echte Drehungen
+  const fmtDeg = r => {
     const d = (Math.abs(r) * 180) / Math.PI;
-    if (d < 1 / 60) return `${nf(d * 3600, d * 3600 < 10 ? 2 : 1)}″`;
-    if (d < 1) return `${nf(d * 60, 1)}′`;
-    return `${nf(d, 2)}°`;
+    return `${nf(d, d >= 1 ? 2 : d >= 0.1 ? 3 : 4)}°`;
   };
   const fmtK = k => (k < 10 ? nf(k, 1) : Math.round(k).toLocaleString("de-CH"));
 
   // ---------- Zustand ----------
-  const defaults = () => ({ si: 1, ac: 100, lat: 47, az: 0, view: "chase", vis: { hud: true, stars: true, mm: true, target: true, compass: true } });
+  const defaults = () => ({ dist: 30, ac: 100, lat: 47, az: 0, view: "chase", vis: { hud: true, compass: true, stars: true, mm: true, target: true } });
   const state = defaults();
   (() => {
     const s = saved.load();
     if (!s) return;
-    state.si = Math.round(K.num(s.si, 0, SC.length - 1, state.si));
+    state.dist = Math.round(K.num(s.dist, 5, 50, state.dist));
     state.ac = Math.round(K.num(s.ac, 0, 100, state.ac));
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
-    if (s.vis) Object.keys(state.vis).forEach(key => { state.vis[key] = K.bool(s.vis[key], state.vis[key]); });
     state.view = K.oneOf(s.view, ["chase", "cockpit"], state.view);
+    if (s.vis) Object.keys(state.vis).forEach(key => { state.vis[key] = K.bool(s.vis[key], state.vis[key]); });
   })();
   const persist = () => saved.save(state);
 
@@ -70,17 +68,19 @@
   let p;
   let trail;
   let gtrack;
+  let fullPath;
   let tgt;
+  let targetLine;
+  let dropLine;
   let dropG;
   let yaw = 0;
   let pitch = 0.2;
   let dist = 16;
-  let auto = false;
-  // Blick aus dem Geschoss: Abweichung vom Blick auf den raumfesten Aufschlagpunkt und Bildwinkel
   let lookYaw = 0;
   let lookPitch = 0;
   let fov = 60;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
+  let rebuildPending = false;
 
   // ---------- Szene ----------
   const W = $("cor-wrap");
@@ -102,18 +102,18 @@
   earth.add(gS, gD);
   inert.add(iS, iD);
   const Y = new THREE.Vector3(0, 1, 0);
-  const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
 
   function params() {
-    const s = SC[state.si];
+    const D = state.dist * 1000;
+    const T = BASE.T * Math.sqrt(D / BASE.D);
     const lat = (state.lat * Math.PI) / 180;
     const A = (state.az * Math.PI) / 180;
-    const k = Math.pow(s.k, state.ac / 100);
-    const vh = s.D / s.T;
-    const vz = (G * s.T) / 2;
-    const apex = (G * s.T * s.T) / 8;
-    const u = s.D / 100;          // Massstab: Meter pro Szeneneinheit
-    return { s, A, k, vh, vz, apex, u, hs: Math.max(1, (0.15 * s.D) / apex), Ru: RE / u, sl: Math.sin(lat) };
+    const k = Math.pow(K_MAX, state.ac / 100);
+    const vh = D / T;
+    const vz = (G * T) / 2;
+    const apex = (G * T * T) / 8;
+    const u = D / 100;            // Massstab: Meter pro Szeneneinheit
+    return { D, T, A, k, vh, vz, apex, u, hs: Math.max(1, (0.15 * D) / apex), Ru: RE / u, sl: Math.sin(lat) };
   }
   // Punkt auf der gekrümmten Erde: Richtung az (im Uhrzeigersinn ab Nord), Bodenabstand g, Höhe h
   function surf(az, g, h) {
@@ -208,9 +208,9 @@
     grp.add(new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, fog: false })));
     return grp;
   }
-  function ringAt(az, g, col, r0, r1) {
-    const P = surf(az, g, 0.12 * p.u);
-    const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 48), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
+  function ringAt(az, g, col, lift) {
+    const P = surf(az, g, lift * p.u);
+    const m = new THREE.Mesh(new THREE.RingGeometry(RING[0], RING[1], 48), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
     m.position.copy(P);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normalAt(az, g));
     return m;
@@ -228,7 +228,7 @@
       const r = Math.sqrt(1 - z * z);
       v.push(r * Math.cos(ph) * 1e5, z * 1e5, r * Math.sin(ph) * 1e5);
       const b = 0.3 + 0.7 * rnd() ** 2;
-      col.setRGB(b, b, Math.min(1, b * 1.08), THREE.SRGBColorSpace);   // Helligkeit wie im Original
+      col.setRGB(b, b, Math.min(1, b * 1.08), THREE.SRGBColorSpace);
       c.push(col.r, col.g, col.b);
     }
     const g = new THREE.BufferGeometry();
@@ -244,6 +244,14 @@
   nose.position.y = 0.75;
   projM.add(nose);
   inert.add(projM);
+
+  // Distanz zum Ziel als flaches Band auf dem Boden (dicker als eine Linie, am Beamer gut sichtbar)
+  const distG = new THREE.BufferGeometry();
+  distG.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+  distG.setIndex([0, 1, 2, 0, 2, 3]);
+  const distMesh = new THREE.Mesh(distG, new THREE.MeshBasicMaterial({ color: COL.dist, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
+  distMesh.frustumCulled = false;
+  scene.add(distMesh);
 
   function rebuildStatic() {
     clean(gS);
@@ -292,34 +300,34 @@
     const pts = [];
     const gt = [];
     for (let i = 0; i <= N; i += 1) {
-      const t = (p.s.T * i) / N;
+      const t = (p.T * i) / N;
       pts.push(pos(t));
       gt.push(surf(p.A + theta(t, p.k), p.vh * t, 0.08 * p.u));
     }
-    const full = new THREE.Line(geo(pts), new THREE.LineDashedMaterial({ color: COL.amber, dashSize: 1.6, gapSize: 1.2 }));
-    full.computeLineDistances();
-    iD.add(full);
+    fullPath = new THREE.Line(geo(pts), new THREE.LineDashedMaterial({ color: COL.amber, dashSize: 1.6, gapSize: 1.2 }));
+    fullPath.computeLineDistances();
+    iD.add(fullPath);
     trail = new THREE.Line(geo(pts), new THREE.LineBasicMaterial({ color: COL.coral }));
     iD.add(trail);
     gtrack = new THREE.Line(geo(gt), new THREE.LineBasicMaterial({ color: COL.coral }));
     gD.add(gtrack);
-    iD.add(ringAt(p.A, p.s.D, COL.coral, 1.1, 1.6));
+    iD.add(ringAt(p.A, p.D, COL.coral, 0.16));
     tgt = new THREE.Group();
-    tgt.add(ringAt(p.A, p.s.D, COL.teal, 1.8, 2.5));
-    const b = surf(p.A, p.s.D, 0);
-    const n = normalAt(p.A, p.s.D);
+    tgt.add(ringAt(p.A, p.D, COL.teal, 0.12));
+    const b = surf(p.A, p.D, 0);
+    const n = normalAt(p.A, p.D);
     tgt.add(new THREE.Line(geo([b, b.clone().addScaledVector(n, 6)]), new THREE.LineBasicMaterial({ color: COL.teal })));
     const il = [];
-    for (let i = 0; i <= 60; i += 1) il.push(surf(p.A, (p.s.D * i) / 60, 0.06 * p.u));
-    const ln = new THREE.Line(geo(il), new THREE.LineDashedMaterial({ color: COL.teal, dashSize: 1.6, gapSize: 1.2 }));
-    ln.computeLineDistances();
-    tgt.add(ln);
+    for (let i = 0; i <= 60; i += 1) il.push(surf(p.A, (p.D * i) / 60, 0.06 * p.u));
+    targetLine = new THREE.Line(geo(il), new THREE.LineDashedMaterial({ color: COL.teal, dashSize: 1.6, gapSize: 1.2 }));
+    targetLine.computeLineDistances();
+    tgt.add(targetLine);
     gD.add(tgt);
     dropG = new THREE.BufferGeometry();
     dropG.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(6), 3));
-    const dl = new THREE.Line(dropG, new THREE.LineBasicMaterial({ color: COL.coral, transparent: true, opacity: 0.45 }));
-    dl.frustumCulled = false;
-    iD.add(dl);
+    dropLine = new THREE.Line(dropG, new THREE.LineBasicMaterial({ color: COL.coral, transparent: true, opacity: 0.45 }));
+    dropLine.frustumCulled = false;
+    iD.add(dropLine);
     applyVis();
     labels();
   }
@@ -330,82 +338,71 @@
     hud: $("cor-hud"),
     hint: $("cor-hint"),
     mm: $("cor-mm"),
-    scen: [...root.querySelectorAll("[data-cor-s]")],
     play: $("cor-play"),
     tm: $("cor-tm"),
     tmO: $("cor-tmO"),
-    cy: $("cor-cy"),
-    cyO: $("cor-cyO"),
-    cp: $("cor-cp"),
-    cpO: $("cor-cpO"),
-    cd: $("cor-cd"),
-    cdO: $("cor-cdO"),
-    auto: $("cor-auto"),
-    view: [...root.querySelectorAll("[data-cor-view]")],
-    chaseControls: $("cor-chase-controls"),
-    camReset: $("cor-camreset"),
+    dist: $("cor-dist"),
+    distO: $("cor-distO"),
     ac: $("cor-ac"),
     acO: $("cor-acO"),
     lat: $("cor-lat"),
     latO: $("cor-latO"),
     az: $("cor-az"),
     azO: $("cor-azO"),
+    view: [...root.querySelectorAll("[data-cor-view]")],
     vis: [...root.querySelectorAll("[data-cor-t]")],
     reset: $("cor-reset")
   };
   const ICON_PLAY = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>';
   const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1" fill="currentColor"/></svg>';
 
-  function camUI() {
-    const d = Math.round((wrapA(yaw) * 180) / Math.PI);
-    const ad = Math.abs(d);
-    els.cy.value = d;
-    els.cyO.textContent = ad <= 25 ? "hinten" : ad >= 155 ? "vorne" : ad >= 65 && ad <= 115 ? (d > 0 ? "links" : "rechts") : `${ad < 90 ? "hinten " : "vorne "}${d > 0 ? "links" : "rechts"}`;
-    const pd = Math.round((pitch * 180) / Math.PI);
-    els.cp.value = pd;
-    els.cpO.textContent = `${pd}°`;
-    els.cd.value = Math.round((100 * Math.log(dist / 3)) / Math.log(200));
-    if (p) els.cdO.textContent = fmtLen(dist * p.u);
-  }
-  function syncView() {
-    const cockpit = state.view === "cockpit";
-    els.view.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corView === state.view)));
-    els.chaseControls.hidden = cockpit;
-    els.hint.textContent = cockpit ? "Ziehen zum Umsehen · Mausrad zum Zoomen" : "Ziehen zum Drehen · Mausrad zum Zoomen";
-    projM.visible = !cockpit;
-  }
-  function setAuto(v) {
-    auto = v;
-    els.auto.setAttribute("aria-pressed", String(v));
-  }
   function setPlay(v) {
     playing = v;
     els.play.innerHTML = v ? ICON_PAUSE : ICON_PLAY;
     els.play.setAttribute("aria-label", v ? "Pause" : "Abspielen");
     els.play.title = v ? "Pause" : "Abspielen";
   }
+  // Was sichtbar ist, hängt von den Schaltern und von der Ansicht ab.
   function applyVis() {
+    const cockpit = state.view === "cockpit";
     iS.visible = state.vis.compass;
-    els.hud.hidden = !state.vis.hud;
     stars.visible = state.vis.stars;
+    els.hud.hidden = !state.vis.hud;
     els.mm.hidden = !state.vis.mm;
+    projM.visible = !cockpit;
+    if (fullPath) fullPath.visible = !cockpit;      // im Geschoss: keine Bahnkurve, nur die Kreise am Boden
+    if (targetLine) targetLine.visible = !cockpit;
+    if (dropLine) dropLine.visible = !cockpit;
     if (tgt) tgt.visible = state.vis.target;
+    distMesh.visible = state.vis.target;
+  }
+  function syncView() {
+    const cockpit = state.view === "cockpit";
+    els.view.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corView === state.view)));
+    els.hint.textContent = cockpit ? "Ziehen zum Umsehen · Mausrad zum Zoomen" : "Ziehen zum Drehen · Mausrad zum Zoomen";
+    applyVis();
   }
   function labels() {
     const l = state.lat;
     els.latO.textContent = `${Math.abs(l)}°${l > 0 ? " N" : l < 0 ? " S" : ""}`;
     els.azO.textContent = AZN[state.az] || `${state.az}°`;
     els.acO.textContent = `×${fmtK(p.k)}`;
-    els.status.textContent = `${p.s.name} · ${p.s.D / 1000} km`;
-    els.scen.forEach(btn => btn.setAttribute("aria-pressed", String(Number(btn.dataset.corS) === state.si)));
-    syncView();
+    els.distO.textContent = `${state.dist} km`;
+    els.status.textContent = `Artillerie · ${state.dist} km`;
     els.vis.forEach(input => { input.checked = state.vis[input.dataset.corT]; });
+    els.dist.value = state.dist;
     els.ac.value = state.ac;
     els.lat.value = state.lat;
     els.az.value = state.az;
-    camUI();
+    syncView();
   }
 
+  // Echte Distanz vom Geschoss (am Boden) zum erdfesten Ziel, ohne Überhöhung
+  function realDistance(t) {
+    const s = p.vh * t;
+    const th = theta(t, 1);
+    return Math.sqrt(Math.max(0, s * s + p.D * p.D - 2 * s * p.D * Math.cos(th)));
+  }
   function hud(t, thv) {
     if (!state.vis.hud) return;
     const h = hgt(t);
@@ -413,11 +410,12 @@
     const th = theta(t, 1);
     const dv = p.vh * t * th;
     const m = '<span class="cor-dim">';
-    els.hud.innerHTML = `Zeit ${nf(t, t < 10 ? 2 : 1)} / ${nf(p.s.T, 1)} s<br>`
+    els.hud.innerHTML = `Zeit ${nf(t, t < 10 ? 2 : 1)} / ${nf(p.T, 1)} s<br>`
       + `Höhe ${fmtLen(h)}${p.hs > 1 ? ` ${m}(Bild ${Math.round(p.hs)}× höher)</span>` : ""}<br>`
       + `Tempo ${Math.round(sp)} m/s<br>`
-      + `Erddrehung ${fmtAng(th)} ${m}· im Bild ${nf((Math.abs(thv) * 180) / Math.PI, 1)}°</span><br>`
-      + `Ablenkung ${fmtLen(dv)}${dv > 1e-9 ? " rechts" : dv < -1e-9 ? " links" : ""}`;
+      + `Erddrehung ${fmtDeg(th)} ${m}· im Bild ${nf((Math.abs(thv) * 180) / Math.PI, 1)}°</span><br>`
+      + `Ablenkung ${fmtLen(dv)}${dv > 1e-9 ? " rechts" : dv < -1e-9 ? " links" : ""}`
+      + (state.vis.target ? `<br><span style="color:${DIST_CSS}">Distanz zum Ziel ${fmtLen(realDistance(t))}</span>` : "");
   }
   function drawMM(t, th) {
     if (!state.vis.mm) return;
@@ -427,7 +425,7 @@
     x.clearRect(0, 0, S, S);
     x.fillStyle = "rgba(8,16,28,0.78)";
     x.fillRect(0, 0, S, S);
-    const D = p.s.D;
+    const D = p.D;
     const sc = (S * 0.74) / D;
     const ox = S / 2;
     const oy = S * 0.88;
@@ -446,7 +444,13 @@
     x.lineTo(...tp(D * 1.08, th));
     x.stroke();
     x.setLineDash([]);
+    const c = tp(p.vh * t, th);
     if (state.vis.target) {
+      x.strokeStyle = DIST_CSS;
+      x.beginPath();
+      x.moveTo(c[0], c[1]);
+      x.lineTo(...tp(D, 0));
+      x.stroke();
       x.strokeStyle = "#5DCAA5";
       x.beginPath();
       x.arc(...tp(D, 0), 4 * dpr, 0, 7);
@@ -460,7 +464,6 @@
       if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
     }
     x.stroke();
-    const c = tp(p.vh * t, th);
     x.fillStyle = "#F0997B";
     x.beginPath();
     x.arc(c[0], c[1], 3.5 * dpr, 0, 7);
@@ -471,14 +474,27 @@
     x.fill();
   }
 
+  function updateDistance(t, th) {
+    if (!distMesh.visible) return;
+    const a = surf(p.A, p.vh * t, 0.2 * p.u);                    // Geschoss am Boden (raumfest)
+    const b = surf(p.A, p.D, 0.2 * p.u).applyAxisAngle(Y, th);   // Ziel, dreht mit der Erde
+    const d = b.clone().sub(a);
+    const w = new THREE.Vector3().crossVectors(d, Y);
+    if (w.lengthSq() < 1e-9) w.set(1, 0, 0);
+    w.normalize().multiplyScalar(state.view === "cockpit" ? 0.35 : 0.28 * Math.max(1, dist / 16));
+    const arr = distG.attributes.position.array;
+    [a.clone().add(w), a.clone().sub(w), b.clone().sub(w), b.clone().add(w)].forEach((q, i) => arr.set([q.x, q.y, q.z], i * 3));
+    distG.attributes.position.needsUpdate = true;
+  }
+
   function draw() {
-    const t = tau * p.s.T;
+    const t = tau * p.T;
     const th = theta(t, p.k);
     earth.rotation.y = th;
     const P0 = pos(t);
-    const e = p.s.T * 0.002;
+    const e = p.T * 0.002;
     const a = pos(Math.max(0, t - e));
-    const v = pos(Math.min(p.s.T, t + e)).sub(a);
+    const v = pos(Math.min(p.T, t + e)).sub(a);
     projM.position.copy(P0);
     if (v.lengthSq() > 0) projM.quaternion.setFromUnitVectors(Y, v.normalize());
     projM.scale.setScalar(Math.max(1, dist / 16));
@@ -488,18 +504,19 @@
     const gb = surf(p.A, p.vh * t, 0.08 * p.u);
     dropG.attributes.position.array.set([P0.x, P0.y, P0.z, gb.x, gb.y, gb.z]);
     dropG.attributes.position.needsUpdate = true;
+    updateDistance(t, th);
     if (state.view === "cockpit") {
       // Im Geschoss: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
       // obwohl das Geschoss geradeaus fliegt.
       cam.position.copy(P0);
       const gy = (-(cam.position.x ** 2 + cam.position.z ** 2) * 0.5) / p.Ru + 0.4;
       if (cam.position.y < gy) cam.position.y = gy;
-      const land = surf(p.A, p.s.D, 0);
-      const ahead = new THREE.Vector3(Math.sin(p.A), 0, -Math.cos(p.A));
+      const land = surf(p.A, p.D, 0);
+      const ahead = new THREE.Vector3(Math.sin(p.A), -0.35, -Math.cos(p.A)).normalize();
       let dir = land.clone().sub(cam.position);
       const remaining = dir.length();
-      dir = remaining > 1e-6 ? dir.normalize() : ahead.clone().setY(-0.35).normalize();
-      if (remaining < 6) dir.lerp(ahead.clone().setY(-0.35).normalize(), 1 - remaining / 6).normalize();
+      dir = remaining > 1e-6 ? dir.normalize() : ahead.clone();
+      if (remaining < 6) dir.lerp(ahead, 1 - remaining / 6).normalize();
       dir.applyAxisAngle(Y, lookYaw);
       const right = new THREE.Vector3().crossVectors(dir, Y);
       if (right.lengthSq() > 1e-9) dir.applyAxisAngle(right.normalize(), lookPitch);
@@ -540,6 +557,12 @@
     if (panel.hidden || !root.classList.contains("applications-active")) { last = 0; return; }
     if (!sized || Math.min(window.devicePixelRatio || 1, 2) !== dpr) sized = resize();
     if (!sized) return;
+    if (rebuildPending) {
+      rebuildPending = false;
+      p = params();
+      rebuildStatic();
+      rebuildDyn();
+    }
     // Zeitschritt nie negativ: Die Seite ruft render() aus der Animationsschleife und aus Klicks auf,
     // deren Zeitstempel leicht versetzt sein können.
     const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
@@ -548,10 +571,6 @@
       tau = Math.min(1, Math.max(0, tau + dt / PLAY_SECONDS));
       els.tm.value = Math.round(tau * 1000);
       if (tau >= 1) setPlay(false);
-    }
-    if (auto && state.view === "chase") {
-      yaw += dt * 0.35;
-      camUI();
     }
     draw();
   }
@@ -565,7 +584,6 @@
   W.addEventListener("pointerdown", e => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     W.setPointerCapture(e.pointerId);
-    setAuto(false);
     els.hint.hidden = true;
     ptrs.set(e.pointerId, [e.clientX, e.clientY]);
     if (ptrs.size === 2) {
@@ -583,7 +601,8 @@
         lookYaw += (e.clientX - pr[0]) * 0.004;
         lookPitch = Math.min(1.3, Math.max(-1.3, lookPitch + (e.clientY - pr[1]) * 0.004));
       } else {
-        yaw -= (e.clientX - pr[0]) * 0.008;
+        // Drehrichtung beim Ziehen gegenüber dem Original umgekehrt
+        yaw += (e.clientX - pr[0]) * 0.008;
         pitch = Math.min(PMAX, Math.max(PMIN, pitch + (e.clientY - pr[1]) * 0.006));
       }
     }
@@ -594,7 +613,6 @@
       if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov0 * ratio));
       else dist = clampD(dist0 * ratio);
     }
-    camUI();
   });
   const up = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
   W.addEventListener("pointerup", up);
@@ -604,39 +622,28 @@
     e.preventDefault();
     if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov * Math.exp(e.deltaY * 0.001)));
     else dist = clampD(dist * Math.exp(e.deltaY * 0.001));
-    camUI();
   }, { passive: false });
 
-  els.cy.addEventListener("input", () => { yaw = (Number(els.cy.value) * Math.PI) / 180; setAuto(false); camUI(); });
-  els.cp.addEventListener("input", () => { pitch = (Number(els.cp.value) * Math.PI) / 180; camUI(); });
-  els.cd.addEventListener("input", () => { dist = 3 * Math.pow(200, Number(els.cd.value) / 100); camUI(); });
-  els.auto.addEventListener("click", () => setAuto(!auto));
+  // ---------- Regler und Schalter ----------
   els.view.forEach(btn => btn.addEventListener("click", () => {
     state.view = btn.dataset.corView;
-    setAuto(false);
     syncView();
     persist();
   }));
-  const resetCamera = () => { yaw = 0; pitch = 0.2; dist = 16; lookYaw = 0; lookPitch = 0; fov = 60; setAuto(false); camUI(); };
-  els.camReset.addEventListener("click", resetCamera);
-
-  function startScenario(si) {
-    state.si = si;
-    state.ac = 100;
-    tau = 0;
-    p = params();
-    rebuildStatic();
-    rebuildDyn();
-    setPlay(true);
-    persist();
-  }
-  els.scen.forEach(btn => btn.addEventListener("click", () => startScenario(Number(btn.dataset.corS))));
   [["lat", els.lat], ["az", els.az], ["ac", els.ac]].forEach(([key, input]) => {
     input.addEventListener("input", () => {
       state[key] = Number(input.value);
       rebuildDyn();
       persist();
     });
+  });
+  // Schussweite: Massstab und Boden hängen davon ab, darum höchstens einmal pro Bild neu aufbauen
+  els.dist.addEventListener("input", () => {
+    state.dist = Number(els.dist.value);
+    els.distO.textContent = `${state.dist} km`;
+    els.status.textContent = `Artillerie · ${state.dist} km`;
+    rebuildPending = true;
+    persist();
   });
   els.tm.addEventListener("input", () => { tau = Number(els.tm.value) / 1000; setPlay(false); });
   els.play.addEventListener("click", () => {
@@ -650,9 +657,19 @@
   }));
   els.reset.addEventListener("click", () => {
     Object.assign(state, defaults());
-    resetCamera();
+    yaw = 0;
+    pitch = 0.2;
+    dist = 16;
+    lookYaw = 0;
+    lookPitch = 0;
+    fov = 60;
+    tau = 0;
     els.hint.hidden = false;
-    startScenario(state.si);
+    p = params();
+    rebuildStatic();
+    rebuildDyn();
+    setPlay(true);
+    persist();
   });
 
   p = params();
