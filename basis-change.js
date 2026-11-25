@@ -117,6 +117,8 @@
       white-space: nowrap;
     }
     #linlab-app .bs-v { color: var(--violet); }
+    /* v in [v]_ε und [v]_B: aufrecht und fett wie im Bild, nicht kursiv */
+    #linlab-app .bs-vbold { font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-weight: 800; font-style: normal; text-transform: none; }
     #linlab-app .bs-b1 { color: var(--accent); }
     #linlab-app .bs-b2 { color: var(--accent-2); }
     #linlab-app .bs-e { color: var(--muted); }
@@ -230,7 +232,7 @@
     return text.startsWith("−") ? `<mrow><mo>−</mo><mn>${text.slice(1)}</mn></mrow>` : `<mn>${text}</mn>`;
   };
   const mcol = (a, b, cls = "") => `<mrow${cls ? ` class="${cls}"` : ""}><mo>(</mo><mtable><mtr><mtd>${a}</mtd></mtr><mtr><mtd>${b}</mtd></mtr></mtable><mo>)</mo></mrow>`;
-  const coords = name => `<msub><mrow><mo>[</mo><mi class="bs-v">v</mi><mo>]</mo></mrow><mi>${name}</mi></msub>`;
+  const coords = name => `<msub><mrow><mo>[</mo><mi mathvariant="normal" class="bs-v bs-vbold">v</mi><mo>]</mo></mrow><mi>${name}</mi></msub>`;
 
   function syncReadout() {
     const c = componentsB();
