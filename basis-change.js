@@ -14,7 +14,8 @@
   const storageKey = "linlab-basis-v1";
 
   // other: Vektoren der anderen Basis zeigen · steps: Zerlegung von v zeigen · showB: [v]_B rechts anzeigen
-  const defaults = () => ({ b1: [2, 1], b2: [-1, 1], v: [3, 3], describe: "b", other: true, steps: true, showB: true });
+  // grid: Gitter (und Drehung) folgen der gewählten Basis; aus: immer das Gitter der Standardbasis ε
+  const defaults = () => ({ b1: [2, 1], b2: [-1, 1], v: [3, 3], describe: "b", other: true, steps: true, showB: true, grid: true });
   const state = defaults();
 
   const LIMIT = 6;             // Vektorspitzen bleiben in ±LIMIT
@@ -27,7 +28,7 @@
     if (saved) {
       ["b1", "b2", "v"].forEach(key => { if (isPair(saved[key])) state[key] = saved[key].map(n => Math.max(-LIMIT, Math.min(LIMIT, n))); });
       if (["e", "b"].includes(saved.describe)) state.describe = saved.describe;
-      ["other", "steps", "showB"].forEach(key => { if (typeof saved[key] === "boolean") state[key] = saved[key]; });
+      ["other", "steps", "showB", "grid"].forEach(key => { if (typeof saved[key] === "boolean") state[key] = saved[key]; });
     }
   } catch (_) { /* Speichern ist optional. */ }
 
@@ -207,6 +208,7 @@
     showB: root.querySelector("#basis-show-b"),
     other: root.querySelector("#basis-other"),
     steps: root.querySelector("#basis-steps"),
+    grid: root.querySelector("#basis-grid"),
     warning: root.querySelector("#basis-warning"),
     describe: [...root.querySelectorAll("[data-basis-describe]")],
     inputs: [...root.querySelectorAll("[data-basis-input]")],
@@ -264,6 +266,7 @@
     els.showB.checked = state.showB;
     els.other.checked = state.other;
     els.steps.checked = state.steps;
+    els.grid.checked = state.grid;
   }
 
   // ---------- Bildkoordinaten ----------
@@ -271,7 +274,7 @@
   let viewAngle = 0;             // aktuelle Drehung des Bilds in Radiant
   let angleFrozen = false;       // während ein Basisvektor gezogen wird
   const targetAngle = () => {
-    if (!showsB() || isSingular()) return 0;
+    if (!showsB() || !state.grid || isSingular()) return 0;
     const b = state[reference()];
     let a = Math.atan2(b[1], b[0]);
     // kleinste Drehung, die den Vektor waagrecht legt (er darf auch nach links zeigen)
@@ -295,22 +298,30 @@
     if (t >= 1) turn = null;
     dirty = true;
   }
-  // Gleichzeitig mit der Drehung verformt sich das Gitter von ε zu B (mix: 0 = ε, 1 = B).
-  let mix = showsB() ? 1 : 0;
-  let morph = null;              // { from, to, start }
-  function stepMix(now) {
-    const target = showsB() ? 1 : 0;
-    if (isSingular()) {          // ohne Basis gibt es kein B-Gitter, in das man übergehen könnte
-      if (mix !== target) { mix = target; morph = null; dirty = true; }
+  // Weiche Übergänge, gleichzeitig mit der Drehung (0 = ε, 1 = B):
+  //   basisTw: Pfeile kräftig/gestrichelt und Zerlegung von v
+  //   gridTw:  Gitter und Achsenzahlen; bleibt bei 0, wenn «Gitter anpassen» aus ist
+  const tween = value => ({ value, anim: null });
+  function stepTween(tw, target, now, instant) {
+    if (instant) {
+      if (tw.value !== target) { tw.value = target; tw.anim = null; dirty = true; }
       return;
     }
-    const goal = morph ? morph.to : mix;
-    if (Math.abs(target - goal) > 1e-6) morph = { from: mix, to: target, start: now };
-    if (!morph) return;
-    const t = Math.max(0, Math.min(1, (now - morph.start) / TURN_MS));
-    mix = morph.from + (morph.to - morph.from) * easeInOut(t);
-    if (t >= 1) morph = null;
+    const goal = tw.anim ? tw.anim.to : tw.value;
+    if (Math.abs(target - goal) > 1e-6) tw.anim = { from: tw.value, to: target, start: now };
+    if (!tw.anim) return;
+    const t = Math.max(0, Math.min(1, (now - tw.anim.start) / TURN_MS));
+    tw.value = tw.anim.from + (tw.anim.to - tw.anim.from) * easeInOut(t);
+    if (t >= 1) tw.anim = null;
     dirty = true;
+  }
+  const gridTarget = () => (showsB() && state.grid ? 1 : 0);
+  const basisTw = tween(showsB() ? 1 : 0);
+  const gridTw = tween(gridTarget());
+  function stepMix(now) {
+    // ohne Basis gibt es kein B-Gitter, in das man übergehen könnte: dann ohne Übergang
+    stepTween(basisTw, showsB() ? 1 : 0, now, isSingular());
+    stepTween(gridTw, gridTarget(), now, isSingular());
   }
   const lerp = (a, b, t) => a + (b - a) * t;
   const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
@@ -561,7 +572,8 @@
     const singular = isSingular();
     const comps = componentsB();
     const o = toScreen([0, 0]);
-    const m = mix;                                  // 0: Standardbasis ε, 1: Basis B, dazwischen der Übergang
+    const m = basisTw.value;                        // Pfeile und Zerlegung: 0 = ε, 1 = B
+    const g = gridTw.value;                         // Gitter: 0 = ε, 1 = B
     const ref = reference();
     const other = ref === "b1" ? "b2" : "b1";
     const bRef = state[ref];
@@ -575,15 +587,19 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size.w, size.h);
 
-    // Gitter und Achsenzahlen: e₁ geht in den waagrechten Basisvektor über, e₂ in den anderen
+    // e₁ geht in den waagrechten Basisvektor über, e₂ in den anderen
     const DOWN = [0, 1];
     const LEFT = [-1, 0];
-    const gh = [lerp(1, bRef[0], m), lerp(0, bRef[1], m)];
-    const gv = [lerp(0, bOther[0], m), lerp(1, bOther[1], m)];
-    const G = [gh[0], gv[0], gh[1], gv[1]];
-    const noBasis = singular && m > 0.5;
-    // Hat B die andere Orientierung, fällt das Gitter unterwegs kurz flach: dann einen Moment kein Gitter
-    const gridOk = !noBasis && Math.abs(det(G)) > 0.08 * len(gh) * len(gv);
+    const blend = t => {
+      const h = [lerp(1, bRef[0], t), lerp(0, bRef[1], t)];
+      const v = [lerp(0, bOther[0], t), lerp(1, bOther[1], t)];
+      // Hat B die andere Orientierung, fällt das Gitter unterwegs kurz flach: dann einen Moment nichts zeichnen
+      return { h, v, M: [h[0], v[0], h[1], v[1]], ok: Math.abs(h[0] * v[1] - v[0] * h[1]) > 0.08 * len(h) * len(v) };
+    };
+    const grid = blend(g);
+    const path = blend(m);
+    const noBasis = singular && g > 0.5;
+    const gridOk = !noBasis && grid.ok;
     const colH = mixColor(c.e, c[ref], m);
     const colV = mixColor(c.e, c[other], m);
     if (noBasis) {
@@ -593,9 +609,9 @@
         line(toScreen([-far[0], -far[1]]), toScreen(far), color, 2.6, null, 0.9);
       });
     } else if (gridOk) {
-      drawGrid(G, mixColor(c.ink, c[ref], m), mixColor(c.ink, c[other], m), lerp(night ? 0.17 : 0.15, 0.34, m), lerp(0.6, 0.9, m), lerp(2.2, 2.6, m));
-      drawTicks(gh, DOWN, colH);
-      drawTicks(gv, LEFT, colV);
+      drawGrid(grid.M, mixColor(c.ink, c[ref], g), mixColor(c.ink, c[other], g), lerp(night ? 0.17 : 0.15, 0.34, g), lerp(0.6, 0.9, g), lerp(2.2, 2.6, g));
+      drawTicks(grid.h, DOWN, mixColor(c.e, c[ref], g));
+      drawTicks(grid.v, LEFT, mixColor(c.e, c[other], g));
     }
 
     // Deckkraft der Pfeile: gewählte Basis kräftig, die andere gestrichelt und blasser (ausschaltbar)
@@ -620,12 +636,12 @@
     // Weg zur Spitze von v: zuerst entlang der waagrechten Richtung, dann entlang der zweiten.
     // Er verformt sich mit dem Gitter; die Zahlen stehen nur am Anfang und am Ende da.
     const pathStyle = { width: 7, dash: null, alpha: 0.5, labelOffset: 22 };
-    if (state.steps && gridOk) {
-      const k = apply(inverse(G), state.v);
+    if (state.steps && path.ok && !(singular && m > 0.5)) {
+      const k = apply(inverse(path.M), state.v);
       let label = null;
       if (m < 0.2) label = { names: ["e₁", "e₂"], values: state.v, alpha: 1 - m / 0.2 };
       else if (m > 0.8 && comps) label = { names: [nameRef, nameOther], values: ref === "b1" ? comps : [comps[1], comps[0]], alpha: (m - 0.8) / 0.2 };
-      drawPath(gh, gv, k[0], k[1], colH, colV, label, c, pathStyle);
+      drawPath(path.h, path.v, k[0], k[1], colH, colV, label, c, pathStyle);
     }
 
     const coincide = (e, b) => Math.hypot(e[0] - b[0], e[1] - b[1]) < 0.2;
@@ -667,7 +683,7 @@
     ctx.fillStyle = c.e;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    const hint = m < 0.5 ? "Standardbasis ε" : singular ? "Keine Basis" : `Basis B · ${nameRef} liegt waagrecht`;
+    const hint = m < 0.5 ? "Standardbasis ε" : singular ? "Keine Basis" : g > 0.5 ? `Basis B · ${nameRef} liegt waagrecht` : "Basis B";
     ctx.fillText(hint, 14, 12);
     ctx.restore();
   }
@@ -718,10 +734,11 @@
 
   const clampPoint = p => [Math.max(-LIMIT, Math.min(LIMIT, p[0])), Math.max(-LIMIT, Math.min(LIMIT, p[1]))];
 
-  // Ziehen rastet auf ganze Zahlen ein: v auf das sichtbare Gitter (ε oder B), b₁ und b₂ auf das ε-Gitter.
+  // Ziehen rastet auf ganze Zahlen ein: v auf das sichtbare Gitter (ε, oder B wenn das Gitter angepasst ist),
+  // b₁ und b₂ auf das ε-Gitter.
   function moveTo(key, world) {
     let p;
-    if (key === "v" && showsB() && !isSingular()) {
+    if (key === "v" && showsB() && state.grid && !isSingular()) {
       const B = basisMatrix();
       const k = apply(inverse(B), world).map(Math.round);
       p = apply(B, k).map(n => Math.round(n * 1000) / 1000);
@@ -795,7 +812,7 @@
     input.addEventListener("keydown", event => { if (event.key === "Enter") input.blur(); });
   });
 
-  [["showB", els.showB], ["other", els.other], ["steps", els.steps]].forEach(([key, input]) => {
+  [["showB", els.showB], ["other", els.other], ["steps", els.steps], ["grid", els.grid]].forEach(([key, input]) => {
     input.addEventListener("change", () => {
       state[key] = input.checked;
       syncReadout();

@@ -1453,6 +1453,11 @@
     #linlab-app .basis-vbig { overflow-x: auto; text-align: center; color: var(--ink); }
     #linlab-app .basis-vbig math { font-size: 30px; }
     #linlab-app .basis-vbig + .basis-vbig { margin-top: 6px; }
+    /* Kompakte Seitenspalte: alles ohne Scrollen sichtbar */
+    #linlab-app .basis-side { padding: 14px 16px; gap: 12px; }
+    #linlab-app .basis-side .application-control-section { gap: 8px; padding-top: 10px; }
+    #linlab-app .basis-side .application-control-section:first-child { padding-top: 0; }
+    #linlab-app .basis-side .checkbox-line { margin: 0; }
 
     /* Coriolis */
     #linlab-app .cor-visual { grid-template-rows: minmax(0, 1fr); }
@@ -1787,6 +1792,7 @@
             <h3>Anzeige</h3>
             <label class="checkbox-line" for="basis-other">Vektoren der anderen Basis<input id="basis-other" type="checkbox" checked></label>
             <label class="checkbox-line" for="basis-steps">Zerlegung von v<input id="basis-steps" type="checkbox" checked></label>
+            <label class="checkbox-line" for="basis-grid">Gitter anpassen<input id="basis-grid" type="checkbox" checked></label>
           </section>
         </aside>
       </div>
@@ -1979,7 +1985,7 @@
 
   <script src="./mass-flow.js?v=2026-10-29-2"></script>
   <script src="./lr-building.js?v=2026-11-19-1"></script>
-  <script src="./basis-change.js?v=2026-11-25-3"></script>
+  <script src="./basis-change.js?v=2026-11-25-4"></script>
   <script>
     function showLinlabStartupHint(detail = "") {
       if (window.__linlabReady || document.querySelector("[data-startup-hint]")) return;
