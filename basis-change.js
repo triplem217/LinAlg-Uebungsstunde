@@ -13,7 +13,8 @@
   const ctx = canvas.getContext("2d");
   const storageKey = "linlab-basis-v1";
 
-  const defaults = () => ({ b1: [2, 1], b2: [-1, 1], v: [3, 3], describe: "b" });
+  // other: Vektoren der anderen Basis zeigen · steps: Zerlegung von v zeigen · showB: [v]_B rechts anzeigen
+  const defaults = () => ({ b1: [2, 1], b2: [-1, 1], v: [3, 3], describe: "b", other: true, steps: true, showB: true });
   const state = defaults();
 
   const LIMIT = 6;             // Vektorspitzen bleiben in ±LIMIT
@@ -26,6 +27,7 @@
     if (saved) {
       ["b1", "b2", "v"].forEach(key => { if (isPair(saved[key])) state[key] = saved[key].map(n => Math.max(-LIMIT, Math.min(LIMIT, n))); });
       if (["e", "b"].includes(saved.describe)) state.describe = saved.describe;
+      ["other", "steps", "showB"].forEach(key => { if (typeof saved[key] === "boolean") state[key] = saved[key]; });
     }
   } catch (_) { /* Speichern ist optional. */ }
 
@@ -200,11 +202,11 @@
 
   // ---------- UI ----------
   const els = {
-    status: root.querySelector("#basis-status"),
-    lineE: root.querySelector("#basis-line-e"),
-    lineB: root.querySelector("#basis-line-b"),
-    matrix: root.querySelector("#basis-matrix"),
-    convert: root.querySelector("#basis-convert"),
+    vecE: root.querySelector("#basis-vec-e"),
+    vecB: root.querySelector("#basis-vec-b"),
+    showB: root.querySelector("#basis-show-b"),
+    other: root.querySelector("#basis-other"),
+    steps: root.querySelector("#basis-steps"),
     warning: root.querySelector("#basis-warning"),
     describe: [...root.querySelectorAll("[data-basis-describe]")],
     inputs: [...root.querySelectorAll("[data-basis-input]")],
@@ -226,59 +228,19 @@
     return text.startsWith("−") ? `<mrow><mo>−</mo><mn>${text.slice(1)}</mn></mrow>` : `<mn>${text}</mn>`;
   };
   const mcol = (a, b, cls = "") => `<mrow${cls ? ` class="${cls}"` : ""}><mo>(</mo><mtable><mtr><mtd>${a}</mtd></mtr><mtr><mtd>${b}</mtd></mtr></mtable><mo>)</mo></mrow>`;
-  const mmat = (m, colored) => `<mrow><mo>(</mo><mtable columnspacing="0.9em">
-      <mtr><mtd${colored ? ' class="bs-b1"' : ""}>${m[0]}</mtd><mtd${colored ? ' class="bs-b2"' : ""}>${m[1]}</mtd></mtr>
-      <mtr><mtd${colored ? ' class="bs-b1"' : ""}>${m[2]}</mtd><mtd${colored ? ' class="bs-b2"' : ""}>${m[3]}</mtd></mtr>
-    </mtable><mo>)</mo></mrow>`;
   const coords = name => `<msub><mrow><mo>[</mo><mi class="bs-v">v</mi><mo>]</mo></mrow><mi>${name}</mi></msub>`;
-  const msub = (name, i, cls) => `<msub class="${cls}"><mi>${name}</mi><mn>${i}</mn></msub>`;
-  const B_INV = `<msup><mi>B</mi><mrow><mo>−</mo><mn>1</mn></mrow></msup>`;
 
   function syncReadout() {
-    const B = basisMatrix();
     const c = componentsB();
     const v = state.v;
-    const d = det(B);
-
-    els.status.textContent = `det B = ${fmt(d)}`;
     els.warning.hidden = Boolean(c);
-
-    els.lineE.innerHTML = `<span class="bs-v">v</span> = ${fmt(v[0])}·<span class="bs-e">e₁</span> + ${fmt(v[1])}·<span class="bs-e">e₂</span>`;
-    els.lineB.innerHTML = c
-      ? `<span class="bs-v">v</span> = ${fmt(c[0])}·<span class="bs-b1">b₁</span> + ${fmt(c[1])}·<span class="bs-b2">b₂</span>`
-      : `<span class="bs-v">v</span> = ?`;
-
-    els.matrix.innerHTML = `
-      <math display="block">
-        <mrow><mi>B</mi><mo>=</mo><mrow><mo>(</mo><mtable columnspacing="0.9em"><mtr><mtd>${msub("b", 1, "bs-b1")}</mtd><mtd>${msub("b", 2, "bs-b2")}</mtd></mtr></mtable><mo>)</mo></mrow>
-        <mo>=</mo>${mmat(B.map(mnum), true)}</mrow>
-      </math>`;
-
-    const colE = mcol(mnum(v[0]), mnum(v[1]));
-    if (c) {
-      const colB = mcol(`<mrow class="bs-b1">${mnum(c[0])}</mrow>`, `<mrow class="bs-b2">${mnum(c[1])}</mrow>`);
-      els.convert.innerHTML = `
-        <math display="block">
-          <mrow>${coords("ε")}<mo>=</mo><mi>B</mi><mo>·</mo>${coords("B")}</mrow>
-        </math>
-        <math display="block">
-          <mrow>${colE}<mo>=</mo>${mmat(B.map(mnum), true)}<mo>·</mo>${colB}</mrow>
-        </math>
-        <math display="block" style="margin-top:20px">
-          <mrow>${coords("B")}<mo>=</mo>${B_INV}<mo>·</mo>${coords("ε")}</mrow>
-        </math>
-        <math display="block">
-          <mrow>${colB}<mo>=</mo>${mmat(inverse(B).map(mnum), false)}<mo>·</mo>${colE}</mrow>
-        </math>`;
-    } else {
-      els.convert.innerHTML = `
-        <math display="block">
-          <mrow>${coords("B")}<mo>=</mo>${B_INV}<mo>·</mo>${coords("ε")}</mrow>
-        </math>
-        <math display="block">
-          <mrow>${B_INV}<mtext>&nbsp;existiert nicht</mtext></mrow>
-        </math>`;
-    }
+    els.vecE.innerHTML = `<math display="block"><mrow>${coords("ε")}<mo>=</mo>${mcol(mnum(v[0]), mnum(v[1]))}</mrow></math>`;
+    const colB = !state.showB
+      ? mcol("<mi>?</mi>", "<mi>?</mi>")
+      : c
+        ? mcol(`<mrow class="bs-b1">${mnum(c[0])}</mrow>`, `<mrow class="bs-b2">${mnum(c[1])}</mrow>`)
+        : "<mtext>keine Basis</mtext>";
+    els.vecB.innerHTML = `<math display="block"><mrow>${coords("B")}<mo>=</mo>${colB}</mrow></math>`;
     syncInputs();
   }
 
@@ -300,8 +262,9 @@
 
   function syncControls() {
     els.describe.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.basisDescribe === state.describe)));
-    els.lineE.parentElement.classList.toggle("is-dimmed", !showsE());
-    els.lineB.parentElement.classList.toggle("is-dimmed", !showsB());
+    els.showB.checked = state.showB;
+    els.other.checked = state.other;
+    els.steps.checked = state.steps;
   }
 
   // ---------- Bildkoordinaten ----------
@@ -402,6 +365,21 @@
     ctx.lineTo(base[0] + uy * half, base[1] - ux * half);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
+  }
+
+  // Pfeil der anderen Basis: gestrichelt und blasser
+  function faintArrow(a, b, color, width) {
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const length = Math.hypot(dx, dy);
+    if (length < 2) return;
+    const head = Math.min(length, Math.max(12, width * 3.4));
+    const base = [b[0] - (dx / length) * head, b[1] - (dy / length) * head];
+    line(a, base, color, width, [7, 6], 0.5);
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    arrow(base, b, color, width);
     ctx.restore();
   }
 
@@ -555,18 +533,6 @@
     ctx.restore();
   }
 
-  function handle(at, color, c, active) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(at[0], at[1], (active ? 11 : 8.5) * fontScale(), 0, Math.PI * 2);
-    ctx.fillStyle = c.handle;
-    ctx.fill();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = color;
-    ctx.stroke();
-    ctx.restore();
-  }
-
   function drawScene(night) {
     const c = palette(night);
     const B = basisMatrix();
@@ -603,7 +569,10 @@
     // Vektornamen und Griffe freihalten, bevor die Wege beschriftet werden
     occupied = [];
     const fs = fontScale();
-    const tips = [state.b1, state.b2, state.v].concat(showsE() ? [[1, 0], [0, 1]] : []);
+    const showOther = state.other;
+    const bVisible = showsB() || showOther;
+    const eVisible = showsE() || showOther;
+    const tips = [state.v].concat(bVisible ? [state.b1, state.b2] : [], eVisible ? [[1, 0], [0, 1]] : []);
     tips.forEach(p => {
       const s = toScreen(p);
       const at = labelSpot(o, s);
@@ -613,7 +582,9 @@
 
     // Weg zur Spitze von v: zuerst entlang der waagrechten Referenz, dann entlang des zweiten Vektors
     const pathStyle = { width: 7, dash: null, alpha: 0.5, labelOffset: 22 };
-    if (showsE()) {
+    if (!state.steps) {
+      // Zerlegung ausgeblendet
+    } else if (showsE()) {
       drawPath([1, 0], [0, 1], state.v[0], state.v[1], c.e, c.e, ["e₁", "e₂"], c, pathStyle);
     } else if (comps && ref === "b1") {
       drawPath(state.b1, state.b2, comps[0], comps[1], c.b1, c.b2, ["b₁", "b₂"], c, pathStyle);
@@ -621,28 +592,30 @@
       drawPath(state.b2, state.b1, comps[1], comps[0], c.b2, c.b1, ["b₂", "b₁"], c, pathStyle);
     }
 
-    // Basisvektoren
-    if (showsE()) {
+    // Basisvektoren: die gewählte Basis kräftig, die andere gestrichelt und blasser (ausschaltbar)
+    const coincide = (e, b) => Math.hypot(e[0] - b[0], e[1] - b[1]) < 0.2;
+    if (eVisible) {
       const e1 = toScreen([1, 0]);
       const e2 = toScreen([0, 1]);
-      arrow(o, e1, c.e, 4);
-      arrow(o, e2, c.e, 4);
-      const coincide = (e, b) => Math.hypot(e[0] - b[0], e[1] - b[1]) < 0.2;
-      if (!coincide([1, 0], state.b1) && !coincide([1, 0], state.b2)) vectorLabel("e₁", o, e1, c.e);
-      if (!coincide([0, 1], state.b1) && !coincide([0, 1], state.b2)) vectorLabel("e₂", o, e2, c.e);
+      if (showsE()) { arrow(o, e1, c.e, 4); arrow(o, e2, c.e, 4); } else { faintArrow(o, e1, c.e, 3.5); faintArrow(o, e2, c.e, 3.5); }
+      ctx.save();
+      if (!showsE()) ctx.globalAlpha = 0.55;
+      if (!bVisible || !coincide([1, 0], state.b1) && !coincide([1, 0], state.b2)) vectorLabel("e₁", o, e1, c.e);
+      if (!bVisible || !coincide([0, 1], state.b1) && !coincide([0, 1], state.b2)) vectorLabel("e₂", o, e2, c.e);
+      ctx.restore();
     }
     const s1 = toScreen(state.b1);
     const s2 = toScreen(state.b2);
     const sv = toScreen(state.v);
-    arrow(o, s1, c.b1, 5);
-    arrow(o, s2, c.b2, 5);
+    if (bVisible) {
+      if (showsB()) { arrow(o, s1, c.b1, 5); arrow(o, s2, c.b2, 5); } else { faintArrow(o, s1, c.b1, 4); faintArrow(o, s2, c.b2, 4); }
+      ctx.save();
+      if (!showsB()) ctx.globalAlpha = 0.55;
+      vectorLabel("b₁", o, s1, c.b1);
+      vectorLabel("b₂", o, s2, c.b2);
+      ctx.restore();
+    }
     arrow(o, sv, c.v, 5.5);
-
-    handle(s1, c.b1, c, drag === "b1" || hover === "b1");
-    handle(s2, c.b2, c, drag === "b2" || hover === "b2");
-    handle(sv, c.v, c, drag === "v" || hover === "v");
-    vectorLabel("b₁", o, s1, c.b1);
-    vectorLabel("b₂", o, s2, c.b2);
     vectorLabel("v", o, sv, c.v);
 
     // Ursprung
@@ -696,7 +669,8 @@
     const radius = 24 * fontScale();
     let best = null;
     let bestDistance = radius;
-    ["v", "b2", "b1"].forEach(key => {
+    const keys = showsB() || state.other ? ["v", "b2", "b1"] : ["v"];
+    keys.forEach(key => {
       const s = toScreen(state[key]);
       const d = Math.hypot(p[0] - s[0], p[1] - s[1]);
       if (d < bestDistance) { best = key; bestDistance = d; }
@@ -774,9 +748,19 @@
     input.addEventListener("keydown", event => { if (event.key === "Enter") input.blur(); });
   });
 
+  [["showB", els.showB], ["other", els.other], ["steps", els.steps]].forEach(([key, input]) => {
+    input.addEventListener("change", () => {
+      state[key] = input.checked;
+      syncReadout();
+      persist();
+      dirty = true;
+    });
+  });
+
   els.reset.addEventListener("click", () => {
     Object.assign(state, defaults());
     syncControls();
+    syncReadout();
     persist();
     dirty = true;
   });
