@@ -1903,7 +1903,6 @@
             <button class="quiet-btn" type="button" data-cor-page="globe" aria-pressed="true">Globales Koordinatensystem</button>
             <button class="quiet-btn" type="button" data-cor-page="example" aria-pressed="false">Beispiel</button>
           </div>
-          <strong class="application-live-value" id="cor-status"></strong>
           <button class="app-reset" id="cor-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
         </header>
         <section class="lk-visual cor-visual" aria-label="Ein Geschoss fliegt raumfest geradeaus, während sich die Erde mit ihrem Kompass darunter wegdreht">
@@ -1955,8 +1954,8 @@
           <section class="application-control-section">
             <h3>Kamera</h3>
             <div class="lk-segment" role="group" aria-label="Ansicht">
-              <button class="quiet-btn" type="button" data-cor-view="chase" aria-pressed="true">Von hinten</button>
-              <button class="quiet-btn" type="button" data-cor-view="cockpit" aria-pressed="false">Im Geschoss</button>
+              <button class="quiet-btn" type="button" data-cor-view="cockpit" aria-pressed="false">1st POV</button>
+              <button class="quiet-btn" type="button" data-cor-view="chase" aria-pressed="true">3rd POV</button>
             </div>
           </section>
 
@@ -2028,7 +2027,7 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-25-4"></script>
+  <script src="./coriolis.js?v=2026-11-25-5"></script>
   <script>
   (() => {
     "use strict";

@@ -12,7 +12,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | PCA: Hauptrichtungen | Punktwolke in 2D oder 3D, Richtungen per Winkel, Fehler minimieren Schritt für Schritt |
-| Basiswechsel – Drehende Systeme | Erde mit geneigter Achse und mitdrehender Basis; Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, von hinten oder im Geschoss) |
+| Basiswechsel – Drehende Systeme | Erde mit geneigter Achse und mitdrehender Basis; Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, 1st oder 3rd POV) |
 
 ## Starten
 

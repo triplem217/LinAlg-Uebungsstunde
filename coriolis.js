@@ -33,6 +33,8 @@
   const RING = [1.6, 2.3];       // Ziel (grün, liegt oben)
   const RING_LAND = [1.9, 2.6];  // Aufschlagpunkt (orange): etwas grösser, damit er unter dem Ziel als Rand sichtbar bleibt
   const AZN = { 0: "Nord", 45: "Nordost", 90: "Ost", 135: "Südost", 180: "Süd", 225: "Südwest", 270: "West", 315: "Nordwest" };
+  const CHASE_YAW = (-25 * Math.PI) / 180;   // 3rd POV beim Start: Blick 25° links der Schussrichtung (bei Nord 335°)
+  const VIEW_SECONDS = 0.9;                   // Dauer des weichen Wechsels zwischen 1st und 3rd POV
   const PMIN = (-55 * Math.PI) / 180;
   const PMAX = (85 * Math.PI) / 180;
   const FONT = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
@@ -67,7 +69,6 @@
     state.scale = nearest(SCALE_EXAMPLE, K.num(s.scale, 1, 100, state.scale));
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
-    state.view = K.oneOf(s.view, ["chase", "cockpit"], state.view);
     state.page = K.oneOf(s.page, ["globe", "example"], state.page);
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
@@ -75,7 +76,7 @@
     }
   })();
   const persist = () => {
-    const { vis, ...rest } = state;
+    const { vis, view, ...rest } = state;   // Anzeigen und Perspektive starten immer gleich
     saved.save(rest);
   };
 
@@ -95,7 +96,7 @@
   let targetLine;
   let dropLine;
   let dropG;
-  let yaw = 0;
+  let yaw = CHASE_YAW;
   let pitch = 0.2;
   let dist = 16;
   let lookYaw = 0;
@@ -103,6 +104,12 @@
   let fov = 60;
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
   let rebuildPending = false;
+  // Wechsel 1st/3rd POV: Die Kamera gleitet von der alten Lage (viewFrom) zur neuen
+  let viewBlend = 1;
+  const viewFrom = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 55 };
+  const smooth = x => x * x * (3 - 2 * x);
+  const cockpitShown = () => state.view === "cockpit" && viewBlend >= 0.7;   // Bahn, Geschoss usw. erst kurz vor dem Ankommen ausblenden
+  const cockpitMix = () => (state.view === "cockpit" ? smooth(viewBlend) : 1 - smooth(viewBlend));
 
   // ---------- Szene ----------
   const W = $("cor-wrap");
@@ -447,7 +454,6 @@
 
   // ---------- Bedienelemente ----------
   const els = {
-    status: $("cor-status"),
     hud: $("cor-hud"),
     hint: $("cor-hint"),
     mm: $("cor-mm"),
@@ -483,7 +489,7 @@
   }
   // Was sichtbar ist, hängt von den Schaltern und von der Ansicht ab.
   function applyVis() {
-    const cockpit = state.view === "cockpit";
+    const cockpit = cockpitShown();
     iS.visible = state.vis.compass;                  // Geschosskompass (raumfest)
     if (earthCompass) earthCompass.visible = state.vis.earthCompass;
     if (launchPad) launchPad.visible = !cockpit;      // im Geschoss sässe man direkt über der Abschussplatte
@@ -491,7 +497,6 @@
     const globe = state.page === "globe";
     els.hud.hidden = globe || !state.vis.hud;
     els.mm.hidden = globe || !state.vis.mm;
-    els.status.hidden = globe;
     gStars.visible = state.vis.stars;
     globeAxis.visible = state.globe.axis;
     tiltRef.visible = state.globe.axis;
@@ -533,7 +538,6 @@
     els.azO.textContent = AZN[state.az] || `${state.az}°`;
     els.scaleO.textContent = `×${fmtK(p.k)}`;
     els.distO.textContent = `${state.dist} km`;
-    els.status.textContent = `Artillerie · ${state.dist} km`;
     els.vis.forEach(input => { input.checked = state.vis[input.dataset.corT]; });
     els.dist.value = state.dist;
     els.scale.value = SCALE_EXAMPLE.indexOf(state.scale);
@@ -577,8 +581,8 @@
     const tp = (g, d) => [ox + g * Math.sin(d) * sc, oy - g * Math.cos(d) * sc];
     // Im Geschoss: raumfeste Karte, der Flug ist gerade und das Ziel dreht mit der Erde weg.
     // Von hinten: erdfeste Karte, das Ziel steht still und die Spur am Boden ist gebogen.
-    const inertial = state.view === "cockpit";
-    const rot = inertial ? -th : 0;
+    const mix = cockpitMix();          // 1: raumfest (1st POV), 0: erdfest (3rd POV)
+    const rot = -th * mix;
     x.lineWidth = 1.5 * dpr;
     x.lineCap = "round";
     x.setLineDash([4 * dpr, 3 * dpr]);
@@ -611,7 +615,7 @@
     x.beginPath();
     for (let i = 0; i <= 80; i += 1) {
       const ti = (t * i) / 80;
-      const q = tp(p.vh * ti, inertial ? 0 : theta(ti, p.k));
+      const q = tp(p.vh * ti, theta(ti, p.k) * (1 - mix));
       if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
     }
     x.stroke();
@@ -677,7 +681,7 @@
     projM.position.copy(P0);
     if (v.lengthSq() > 0) projM.quaternion.setFromUnitVectors(Y, v.normalize());
     projM.scale.setScalar(Math.max(1, dist / 16));
-    projM.visible = state.view !== "cockpit" && tau < 1;   // nach dem Aufschlag frei für Kreise und Distanz
+    projM.visible = !cockpitShown() && tau < 1;   // nach dem Aufschlag frei für Kreise und Distanz
     const n = Math.max(2, Math.floor(tau * N) + 1);
     trail.geometry.setDrawRange(0, n);
     gtrack.geometry.setDrawRange(0, n);
@@ -745,6 +749,15 @@
       if (cam.position.y < gy) cam.position.y = gy;
       cam.lookAt(P0);
     }
+    if (viewBlend < 1) {
+      // Weicher Wechsel: zwischen alter und neuer Kamera gleiten
+      const e = smooth(viewBlend);
+      cam.position.lerpVectors(viewFrom.pos, cam.position.clone(), e);
+      cam.quaternion.slerpQuaternions(viewFrom.quat, cam.quaternion.clone(), e);
+      cam.fov = viewFrom.fov + (cam.fov - viewFrom.fov) * e;
+      cam.updateProjectionMatrix();
+      cam.updateMatrixWorld();
+    }
     updateDistance(t, th);
     scaleMarkers();
     stars.position.copy(cam.position);
@@ -797,6 +810,10 @@
       if (gPlaying) spinAngle = (spinAngle + dt * state.globe.scale * OM) % (2 * Math.PI);
       drawGlobe();
       return;
+    }
+    if (viewBlend < 1) {
+      viewBlend = Math.min(1, viewBlend + dt / VIEW_SECONDS);
+      applyVis();
     }
     if (playing) {
       tau = Math.min(1, Math.max(0, tau + dt / PLAY_SECONDS));
@@ -864,6 +881,11 @@
 
   // ---------- Regler und Schalter ----------
   els.view.forEach(btn => btn.addEventListener("click", () => {
+    if (btn.dataset.corView === state.view) return;
+    viewFrom.pos.copy(cam.position);
+    viewFrom.quat.copy(cam.quaternion);
+    viewFrom.fov = cam.fov;
+    viewBlend = 0;
     state.view = btn.dataset.corView;
     syncView();
     persist();
@@ -884,7 +906,6 @@
   els.dist.addEventListener("input", () => {
     state.dist = Number(els.dist.value);
     els.distO.textContent = `${state.dist} km`;
-    els.status.textContent = `Artillerie · ${state.dist} km`;
     rebuildPending = true;
     persist();
   });
@@ -926,8 +947,9 @@
     gPitch = 0.28;
     gDist = 6.2;
     setGPlay(true);
-    yaw = 0;
+    yaw = CHASE_YAW;
     pitch = 0.2;
+    viewBlend = 1;
     dist = 16;
     lookYaw = 0;
     lookPitch = 0;
