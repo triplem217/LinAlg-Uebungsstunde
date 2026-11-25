@@ -235,11 +235,10 @@
     const v = state.v;
     els.warning.hidden = Boolean(c);
     els.vecE.innerHTML = `<math display="block"><mrow>${coords("ε")}<mo>=</mo>${mcol(mnum(v[0]), mnum(v[1]))}</mrow></math>`;
-    const colB = !state.showB
-      ? mcol("<mi>?</mi>", "<mi>?</mi>")
-      : c
-        ? mcol(`<mrow class="bs-b1">${mnum(c[0])}</mrow>`, `<mrow class="bs-b2">${mnum(c[1])}</mrow>`)
-        : "<mtext>keine Basis</mtext>";
+    const colB = c
+      ? mcol(`<mrow class="bs-b1">${mnum(c[0])}</mrow>`, `<mrow class="bs-b2">${mnum(c[1])}</mrow>`)
+      : "<mtext>keine Basis</mtext>";
+    els.vecB.hidden = !state.showB;
     els.vecB.innerHTML = `<math display="block"><mrow>${coords("B")}<mo>=</mo>${colB}</mrow></math>`;
     syncInputs();
   }
@@ -291,11 +290,35 @@
     const goal = turn ? turn.to : viewAngle;
     if (Math.abs(target - goal) > 1e-6) turn = { from: viewAngle, to: target, start: now };
     if (!turn) return;
-    const t = Math.min(1, (now - turn.start) / TURN_MS);
+    const t = Math.max(0, Math.min(1, (now - turn.start) / TURN_MS));
     viewAngle = turn.from + (turn.to - turn.from) * easeInOut(t);
     if (t >= 1) turn = null;
     dirty = true;
   }
+  // Gleichzeitig mit der Drehung verformt sich das Gitter von ε zu B (mix: 0 = ε, 1 = B).
+  let mix = showsB() ? 1 : 0;
+  let morph = null;              // { from, to, start }
+  function stepMix(now) {
+    const target = showsB() ? 1 : 0;
+    if (isSingular()) {          // ohne Basis gibt es kein B-Gitter, in das man übergehen könnte
+      if (mix !== target) { mix = target; morph = null; dirty = true; }
+      return;
+    }
+    const goal = morph ? morph.to : mix;
+    if (Math.abs(target - goal) > 1e-6) morph = { from: mix, to: target, start: now };
+    if (!morph) return;
+    const t = Math.max(0, Math.min(1, (now - morph.start) / TURN_MS));
+    mix = morph.from + (morph.to - morph.from) * easeInOut(t);
+    if (t >= 1) morph = null;
+    dirty = true;
+  }
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const mixColor = (a, b, t) => {
+    const p = hexRgb(a);
+    const q = hexRgb(b);
+    return `rgb(${p.map((x, i) => Math.round(x + (q[i] - x) * t)).join(",")})`;
+  };
   const rotate = (p, a) => [p[0] * Math.cos(a) - p[1] * Math.sin(a), p[0] * Math.sin(a) + p[1] * Math.cos(a)];
   const unit = () => Math.min(size.w, size.h) / 9;
   const toScreen = p => {
@@ -369,18 +392,15 @@
   }
 
   // Pfeil der anderen Basis: gestrichelt und blasser
-  function faintArrow(a, b, color, width) {
+  function faintArrow(a, b, color, width, alpha = 1) {
     const dx = b[0] - a[0];
     const dy = b[1] - a[1];
     const length = Math.hypot(dx, dy);
     if (length < 2) return;
     const head = Math.min(length, Math.max(12, width * 3.4));
     const base = [b[0] - (dx / length) * head, b[1] - (dy / length) * head];
-    line(a, base, color, width, [7, 6], 0.5);
-    ctx.save();
-    ctx.globalAlpha = 0.5;
-    arrow(base, b, color, width);
-    ctx.restore();
+    line(a, base, color, width, [7, 6], 0.5 * alpha);
+    arrow(base, b, color, width, 0.5 * alpha);
   }
 
   // Sichtbarer Bereich in den Koordinaten der Basis G
@@ -451,8 +471,9 @@
   const isFree = (x, y, w, h) => occupied.every(r => x + w < r[0] || r[0] + r[2] < x || y + h < r[1] || r[1] + r[3] < y);
 
   // Beschriftung an der ersten freien der vorgeschlagenen Stellen
-  function pill(text, candidates, color, c) {
+  function pill(text, candidates, color, c, alpha = 1) {
     ctx.save();
+    ctx.globalAlpha = alpha;
     ctx.font = font(15, 700);
     const padX = 8 * fontScale();
     const h = 24 * fontScale();
@@ -475,7 +496,8 @@
   }
 
   // Weg «erst c₁ Schritte entlang u₁, dann c₂ Schritte entlang u₂» bis zur Spitze von v
-  function drawPath(u1, u2, c1, c2, color1, color2, names, c, opts) {
+  // label: { names, values, alpha } für die Beschriftungen, oder null
+  function drawPath(u1, u2, c1, c2, color1, color2, label, c, opts) {
     const mid = [c1 * u1[0], c1 * u1[1]];
     const o = toScreen([0, 0]);
     const m = toScreen(mid);
@@ -504,13 +526,14 @@
       const at = (t, sign) => [a[0] + dx * t + n[0] * off * sign, a[1] + dy * t + n[1] * off * sign];
       return [at(0.5, 1), at(0.72, 1), at(0.3, 1), at(0.5, -1), at(0.72, -1), at(0.3, -1), at(0.88, 1)];
     };
-    if (has1) {
+    if (!label || label.alpha < 0.01) return;
+    if (has1 && Math.abs(label.values[0]) > 0.005) {
       const list = spots(o, m, has2 ? tip : [o[0], o[1] - 1]);
-      if (list) pill(`${fmt(c1)}·${names[0]}`, list, color1, c);
+      if (list) pill(`${fmt(label.values[0])}·${label.names[0]}`, list, color1, c, label.alpha);
     }
-    if (has2) {
+    if (has2 && Math.abs(label.values[1]) > 0.005) {
       const list = spots(m, tip, has1 ? o : [m[0] + 1, m[1]]);
-      if (list) pill(`${fmt(c2)}·${names[1]}`, list, color2, c);
+      if (list) pill(`${fmt(label.values[1])}·${label.names[1]}`, list, color2, c, label.alpha);
     }
   }
 
@@ -535,10 +558,16 @@
 
   function drawScene(night) {
     const c = palette(night);
-    const B = basisMatrix();
     const singular = isSingular();
     const comps = componentsB();
     const o = toScreen([0, 0]);
+    const m = mix;                                  // 0: Standardbasis ε, 1: Basis B, dazwischen der Übergang
+    const ref = reference();
+    const other = ref === "b1" ? "b2" : "b1";
+    const bRef = state[ref];
+    const bOther = state[other];
+    const nameRef = ref === "b1" ? "b₁" : "b₂";
+    const nameOther = ref === "b1" ? "b₂" : "b₁";
 
     const bg = ctx.createLinearGradient(0, 0, 0, size.h);
     bg.addColorStop(0, c.bg0);
@@ -546,32 +575,40 @@
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, size.w, size.h);
 
-    // Gitter und Achsenzahlen der gewählten Basis
+    // Gitter und Achsenzahlen: e₁ geht in den waagrechten Basisvektor über, e₂ in den anderen
     const DOWN = [0, 1];
     const LEFT = [-1, 0];
-    const ref = reference();
-    if (showsE()) {
-      drawGrid(IDENTITY, c.ink, c.ink, night ? 0.17 : 0.15, 0.6, 2.2);
-      drawTicks([1, 0], DOWN, c.e);
-      drawTicks([0, 1], LEFT, c.e);
-    } else if (!singular) {
-      drawGrid(B, c.b1, c.b2, 0.34, 0.9, 2.6);
-      drawTicks(state.b1, ref === "b1" ? DOWN : LEFT, c.b1);
-      drawTicks(state.b2, ref === "b2" ? DOWN : LEFT, c.b2);
-    } else {
+    const gh = [lerp(1, bRef[0], m), lerp(0, bRef[1], m)];
+    const gv = [lerp(0, bOther[0], m), lerp(1, bOther[1], m)];
+    const G = [gh[0], gv[0], gh[1], gv[1]];
+    const noBasis = singular && m > 0.5;
+    // Hat B die andere Orientierung, fällt das Gitter unterwegs kurz flach: dann einen Moment kein Gitter
+    const gridOk = !noBasis && Math.abs(det(G)) > 0.08 * len(gh) * len(gv);
+    const colH = mixColor(c.e, c[ref], m);
+    const colV = mixColor(c.e, c[other], m);
+    if (noBasis) {
       [[state.b1, c.b1], [state.b2, c.b2]].forEach(([b, color]) => {
         const l = len(b) || 1;
         const far = [b[0] / l * 40, b[1] / l * 40];
         line(toScreen([-far[0], -far[1]]), toScreen(far), color, 2.6, null, 0.9);
       });
+    } else if (gridOk) {
+      drawGrid(G, mixColor(c.ink, c[ref], m), mixColor(c.ink, c[other], m), lerp(night ? 0.17 : 0.15, 0.34, m), lerp(0.6, 0.9, m), lerp(2.2, 2.6, m));
+      drawTicks(gh, DOWN, colH);
+      drawTicks(gv, LEFT, colV);
     }
+
+    // Deckkraft der Pfeile: gewählte Basis kräftig, die andere gestrichelt und blasser (ausschaltbar)
+    const eSolid = 1 - m;
+    const bSolid = m;
+    const eFaint = state.other ? m : 0;
+    const bFaint = state.other ? 1 - m : 0;
+    const eVisible = eSolid + eFaint > 0.01;
+    const bVisible = bSolid + bFaint > 0.01;
 
     // Vektornamen und Griffe freihalten, bevor die Wege beschriftet werden
     occupied = [];
     const fs = fontScale();
-    const showOther = state.other;
-    const bVisible = showsB() || showOther;
-    const eVisible = showsE() || showOther;
     const tips = [state.v].concat(bVisible ? [state.b1, state.b2] : [], eVisible ? [[1, 0], [0, 1]] : []);
     tips.forEach(p => {
       const s = toScreen(p);
@@ -580,26 +617,25 @@
       reserve(s[0], s[1], 26 * fs, 26 * fs);
     });
 
-    // Weg zur Spitze von v: zuerst entlang der waagrechten Referenz, dann entlang des zweiten Vektors
+    // Weg zur Spitze von v: zuerst entlang der waagrechten Richtung, dann entlang der zweiten.
+    // Er verformt sich mit dem Gitter; die Zahlen stehen nur am Anfang und am Ende da.
     const pathStyle = { width: 7, dash: null, alpha: 0.5, labelOffset: 22 };
-    if (!state.steps) {
-      // Zerlegung ausgeblendet
-    } else if (showsE()) {
-      drawPath([1, 0], [0, 1], state.v[0], state.v[1], c.e, c.e, ["e₁", "e₂"], c, pathStyle);
-    } else if (comps && ref === "b1") {
-      drawPath(state.b1, state.b2, comps[0], comps[1], c.b1, c.b2, ["b₁", "b₂"], c, pathStyle);
-    } else if (comps) {
-      drawPath(state.b2, state.b1, comps[1], comps[0], c.b2, c.b1, ["b₂", "b₁"], c, pathStyle);
+    if (state.steps && gridOk) {
+      const k = apply(inverse(G), state.v);
+      let label = null;
+      if (m < 0.2) label = { names: ["e₁", "e₂"], values: state.v, alpha: 1 - m / 0.2 };
+      else if (m > 0.8 && comps) label = { names: [nameRef, nameOther], values: ref === "b1" ? comps : [comps[1], comps[0]], alpha: (m - 0.8) / 0.2 };
+      drawPath(gh, gv, k[0], k[1], colH, colV, label, c, pathStyle);
     }
 
-    // Basisvektoren: die gewählte Basis kräftig, die andere gestrichelt und blasser (ausschaltbar)
     const coincide = (e, b) => Math.hypot(e[0] - b[0], e[1] - b[1]) < 0.2;
     if (eVisible) {
       const e1 = toScreen([1, 0]);
       const e2 = toScreen([0, 1]);
-      if (showsE()) { arrow(o, e1, c.e, 4); arrow(o, e2, c.e, 4); } else { faintArrow(o, e1, c.e, 3.5); faintArrow(o, e2, c.e, 3.5); }
+      if (eSolid > 0.01) { arrow(o, e1, c.e, 4, eSolid); arrow(o, e2, c.e, 4, eSolid); }
+      if (eFaint > 0.01) { faintArrow(o, e1, c.e, 3.5, eFaint); faintArrow(o, e2, c.e, 3.5, eFaint); }
       ctx.save();
-      if (!showsE()) ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = Math.min(1, eSolid + 0.55 * eFaint);
       if (!bVisible || !coincide([1, 0], state.b1) && !coincide([1, 0], state.b2)) vectorLabel("e₁", o, e1, c.e);
       if (!bVisible || !coincide([0, 1], state.b1) && !coincide([0, 1], state.b2)) vectorLabel("e₂", o, e2, c.e);
       ctx.restore();
@@ -608,9 +644,10 @@
     const s2 = toScreen(state.b2);
     const sv = toScreen(state.v);
     if (bVisible) {
-      if (showsB()) { arrow(o, s1, c.b1, 5); arrow(o, s2, c.b2, 5); } else { faintArrow(o, s1, c.b1, 4); faintArrow(o, s2, c.b2, 4); }
+      if (bSolid > 0.01) { arrow(o, s1, c.b1, 5, bSolid); arrow(o, s2, c.b2, 5, bSolid); }
+      if (bFaint > 0.01) { faintArrow(o, s1, c.b1, 4, bFaint); faintArrow(o, s2, c.b2, 4, bFaint); }
       ctx.save();
-      if (!showsB()) ctx.globalAlpha = 0.55;
+      ctx.globalAlpha = Math.min(1, bSolid + 0.55 * bFaint);
       vectorLabel("b₁", o, s1, c.b1);
       vectorLabel("b₂", o, s2, c.b2);
       ctx.restore();
@@ -630,7 +667,7 @@
     ctx.fillStyle = c.e;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    const hint = showsE() ? "Standardbasis ε" : singular ? "Keine Basis" : `Basis B · ${ref === "b1" ? "b₁" : "b₂"} liegt waagrecht`;
+    const hint = m < 0.5 ? "Standardbasis ε" : singular ? "Keine Basis" : `Basis B · ${nameRef} liegt waagrecht`;
     ctx.fillText(hint, 14, 12);
     ctx.restore();
   }
@@ -638,6 +675,7 @@
   function render(now = performance.now()) {
     if (panel.hidden || !root.classList.contains("applications-active")) return;
     stepView(now);
+    stepMix(now);
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -680,10 +718,19 @@
 
   const clampPoint = p => [Math.max(-LIMIT, Math.min(LIMIT, p[0])), Math.max(-LIMIT, Math.min(LIMIT, p[1]))];
 
+  // Ziehen rastet auf ganze Zahlen ein: v auf das sichtbare Gitter (ε oder B), b₁ und b₂ auf das ε-Gitter.
   function moveTo(key, world) {
-    // Auf Hundertstel runden, damit Bild, Eingabefelder und Anzeige dieselben Zahlen zeigen.
-    const p = clampPoint(world).map(n => Math.round(n * 100) / 100);
+    let p;
+    if (key === "v" && showsB() && !isSingular()) {
+      const B = basisMatrix();
+      const k = apply(inverse(B), world).map(Math.round);
+      p = apply(B, k).map(n => Math.round(n * 1000) / 1000);
+      if (p.some(n => Math.abs(n) > LIMIT)) return;
+    } else {
+      p = clampPoint(world).map(Math.round);
+    }
     if (key !== "v" && len(p) < MIN_LEN) return;
+    if (p[0] === state[key][0] && p[1] === state[key][1]) return;
     state[key] = p;
     dirty = true;
   }
