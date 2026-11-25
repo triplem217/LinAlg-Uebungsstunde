@@ -48,7 +48,11 @@
   const fmtK = k => (k < 10 ? nf(k, 1) : Math.round(k).toLocaleString("de-CH"));
 
   // ---------- Zustand ----------
-  const defaults = () => ({ dist: 30, ac: 100, lat: 47, az: 0, view: "chase", vis: { hud: true, compass: true, stars: true, mm: true, target: true } });
+  const defaults = () => ({
+    page: "globe", dist: 30, ac: 100, lat: 47, az: 0, view: "chase",
+    vis: { hud: true, earthCompass: true, compass: true, stars: true, mm: true, target: true },
+    globe: { speed: 1, axis: true, basis: true, grid: true }
+  });
   const state = defaults();
   (() => {
     const s = saved.load();
@@ -58,6 +62,11 @@
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
     state.view = K.oneOf(s.view, ["chase", "cockpit"], state.view);
+    state.page = K.oneOf(s.page, ["globe", "example"], state.page);
+    if (s.globe) {
+      state.globe.speed = K.num(s.globe.speed, 0.25, 4, state.globe.speed);
+      ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
+    }
     if (s.vis) Object.keys(state.vis).forEach(key => { state.vis[key] = K.bool(s.vis[key], state.vis[key]); });
   })();
   const persist = () => saved.save(state);
@@ -70,6 +79,7 @@
   let gtrack;
   let fullPath;
   let tgt;
+  let earthCompass;
   let landRing;
   let targetRing;
   let targetPost;
@@ -130,6 +140,7 @@
   const theta = (t, k) => k * OM * p.sl * t;
   const normalAt = (az, g) => surf(az, g, p.u).sub(surf(az, g, 0)).normalize();
   const geo = pts => new THREE.BufferGeometry().setFromPoints(pts);
+  const geoPts = geo;
 
   function clean(g) {
     g.traverse(o => {
@@ -241,6 +252,91 @@
   })();
   scene.add(stars);
 
+  // ---------- Seite «Globales Koordinatensystem»: Erde mit geneigter Achse und erdfester Basis ----------
+  const TILT = (23.44 * Math.PI) / 180;
+  const TURN_SECONDS = 20;                 // eine Erdumdrehung dauert im Bild 20 s (bei Tempo 1×)
+  const gScene = new THREE.Scene();
+  const gCam = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
+  const gStars = stars.clone();
+  gScene.add(gStars);
+  gScene.add(new THREE.AmbientLight(0xffffff, 1.1));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.position.set(4, 3, 5);
+  gScene.add(sun);
+  const tiltGroup = new THREE.Group();     // raumfest: trägt die geneigte Achse
+  tiltGroup.rotation.z = -TILT;
+  gScene.add(tiltGroup);
+  const spin = new THREE.Group();          // erdfest: dreht um die Achse (lokale y-Achse)
+  tiltGroup.add(spin);
+  spin.add(new THREE.Mesh(
+    new THREE.SphereGeometry(1, 72, 48),
+    new THREE.MeshLambertMaterial({ color: 0x2e6f86, transparent: true, opacity: 0.55, depthWrite: false })
+  ));
+  // Gradnetz alle 30°, Äquator und Nullmeridian kräftiger
+  const globeGrid = new THREE.Group();
+  spin.add(globeGrid);
+  const ringPoints = (latDeg, lonDeg, along) => {
+    const pts = [];
+    for (let i = 0; i <= 128; i += 1) {
+      const a = (i / 128) * Math.PI * 2;
+      const lat = along === "lat" ? (latDeg * Math.PI) / 180 : a;
+      const lon = along === "lat" ? a : (lonDeg * Math.PI) / 180;
+      pts.push(new THREE.Vector3(Math.cos(lat) * Math.cos(lon), Math.sin(lat), -Math.cos(lat) * Math.sin(lon)).multiplyScalar(1.003));
+    }
+    return pts;
+  };
+  for (let lat = -60; lat <= 60; lat += 30) {
+    const strong = lat === 0;
+    globeGrid.add(new THREE.Line(geoPts(ringPoints(lat, 0, "lat")), new THREE.LineBasicMaterial({ color: strong ? 0xd7eef3 : 0x9cc7d3, transparent: true, opacity: strong ? 0.95 : 0.45 })));
+  }
+  for (let lon = 0; lon < 180; lon += 30) {
+    const strong = lon === 0;
+    globeGrid.add(new THREE.Line(geoPts(ringPoints(0, lon, "lon")), new THREE.LineBasicMaterial({ color: strong ? 0xf0997b : 0x9cc7d3, transparent: true, opacity: strong ? 0.95 : 0.45 })));
+  }
+  // Erdfeste Basis im Mittelpunkt: e₁ zum Nullmeridian am Äquator, e₂ 90° Ost, e₃ entlang der Erdachse (Nordpol)
+  function arrow3(dir, length, color, radius) {
+    const g = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length * 0.86, 16), new THREE.MeshBasicMaterial({ color }));
+    shaft.position.y = length * 0.43;
+    const head = new THREE.Mesh(new THREE.ConeGeometry(radius * 2.6, length * 0.14, 20), new THREE.MeshBasicMaterial({ color }));
+    head.position.y = length * 0.93;
+    g.add(shaft, head);
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+    return g;
+  }
+  const globeBasis = new THREE.Group();
+  spin.add(globeBasis);
+  [[new THREE.Vector3(1, 0, 0), "e₁"], [new THREE.Vector3(0, 0, -1), "e₂"], [new THREE.Vector3(0, 1, 0), "e₃"]].forEach(([d, name]) => {
+    globeBasis.add(arrow3(d, 1.55, COL.teal, 0.022));
+    const label = txt(name, "#5DCAA5", 0.28);
+    label.position.copy(d).multiplyScalar(1.72);
+    globeBasis.add(label);
+  });
+  // Raumfeste Erdachse (geneigt) und senkrechte Bezugslinie mit dem Neigungswinkel
+  const globeAxis = new THREE.Group();
+  globeAxis.add(arrow3(new THREE.Vector3(0, 1, 0), 1.95, COL.amber, 0.008));
+  globeAxis.add(arrow3(new THREE.Vector3(0, -1, 0), 1.6, COL.amber, 0.008));
+  tiltGroup.add(globeAxis);
+  const tiltRef = new THREE.Group();
+  const refLine = new THREE.Line(geoPts([new THREE.Vector3(0, 1.02, 0), new THREE.Vector3(0, 1.95, 0)]), new THREE.LineDashedMaterial({ color: COL.amber, dashSize: 0.06, gapSize: 0.05, transparent: true, opacity: 0.8 }));
+  refLine.computeLineDistances();
+  tiltRef.add(refLine);
+  const arcPts = [];
+  for (let i = 0; i <= 24; i += 1) {
+    const a = (TILT * i) / 24;
+    arcPts.push(new THREE.Vector3(Math.sin(a), Math.cos(a), 0).multiplyScalar(1.6));
+  }
+  tiltRef.add(new THREE.Line(geoPts(arcPts), new THREE.LineBasicMaterial({ color: COL.amber })));
+  const tiltLabel = txt("23.4°", "#EF9F27", 0.3);
+  tiltLabel.position.set(Math.sin(TILT / 2) * 1.85, Math.cos(TILT / 2) * 1.85, 0);
+  tiltRef.add(tiltLabel);
+  gScene.add(tiltRef);
+  let spinAngle = 0;
+  let gPlaying = true;
+  let gYaw = 0.55;
+  let gPitch = 0.28;
+  let gDist = 6.2;
+
   const projM = new THREE.Group();
   projM.add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 16), new THREE.MeshBasicMaterial({ color: COL.coral })));
   const nose = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.5, 16), new THREE.MeshBasicMaterial({ color: 0xfaece7 }));
@@ -288,7 +384,8 @@
     gS.add(new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: COL.ground, side: THREE.DoubleSide })));
     gS.add(grid(10, 200, COL.gmin));
     gS.add(grid(50, Rc, COL.gmaj));
-    gS.add(ticks(400, COL.teal, "#5DCAA5", true));
+    earthCompass = ticks(400, COL.teal, "#5DCAA5", true);
+    gS.add(earthCompass);
     iS.add(ticks(400, COL.amber, "#EF9F27", false));
     const ld = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshBasicMaterial({ color: 0xd3d1c7 }));
     ld.rotation.x = -Math.PI / 2;
@@ -359,7 +456,13 @@
     azO: $("cor-azO"),
     view: [...root.querySelectorAll("[data-cor-view]")],
     vis: [...root.querySelectorAll("[data-cor-t]")],
-    reset: $("cor-reset")
+    reset: $("cor-reset"),
+    pages: [...root.querySelectorAll("[data-cor-page]")],
+    pageContent: [...root.querySelectorAll("[data-cor-page-content]")],
+    gplay: $("cor-gplay"),
+    gspeed: $("cor-gspeed"),
+    gspeedO: $("cor-gspeedO"),
+    gvis: [...root.querySelectorAll("[data-cor-g]")]
   };
   const ICON_PLAY = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>';
   const ICON_PAUSE = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="5" width="4.2" height="14" rx="1" fill="currentColor"/><rect x="13.8" y="5" width="4.2" height="14" rx="1" fill="currentColor"/></svg>';
@@ -373,10 +476,18 @@
   // Was sichtbar ist, hängt von den Schaltern und von der Ansicht ab.
   function applyVis() {
     const cockpit = state.view === "cockpit";
-    iS.visible = state.vis.compass;
+    iS.visible = state.vis.compass;                  // Geschosskompass (raumfest)
+    if (earthCompass) earthCompass.visible = state.vis.earthCompass;
     stars.visible = state.vis.stars;
-    els.hud.hidden = !state.vis.hud;
-    els.mm.hidden = !state.vis.mm;
+    const globe = state.page === "globe";
+    els.hud.hidden = globe || !state.vis.hud;
+    els.mm.hidden = globe || !state.vis.mm;
+    els.status.hidden = globe;
+    gStars.visible = state.vis.stars;
+    globeAxis.visible = state.globe.axis;
+    tiltRef.visible = state.globe.axis;
+    globeBasis.visible = state.globe.basis;
+    globeGrid.visible = state.globe.grid;
     projM.visible = !cockpit;
     if (fullPath) fullPath.visible = !cockpit;      // im Geschoss: keine Bahnkurve, nur die Kreise am Boden
     if (targetLine) targetLine.visible = !cockpit;
@@ -386,10 +497,25 @@
     if (tgt) tgt.visible = state.vis.target;
     distMesh.visible = state.vis.target && tau >= 1;
   }
+  function syncPage() {
+    els.pages.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corPage === state.page)));
+    els.pageContent.forEach(el => { el.hidden = el.dataset.corPageContent !== state.page; });
+    els.gspeed.value = state.globe.speed;
+    els.gspeedO.textContent = `${state.globe.speed}×`;
+    els.gvis.forEach(input => { input.checked = state.globe[input.dataset.corG]; });
+    setGPlay(gPlaying);
+    applyVis();
+  }
+  function setGPlay(v) {
+    gPlaying = v;
+    els.gplay.innerHTML = v ? ICON_PAUSE : ICON_PLAY;
+    els.gplay.setAttribute("aria-label", v ? "Pause" : "Drehen");
+    els.gplay.title = v ? "Pause" : "Drehen";
+  }
   function syncView() {
     const cockpit = state.view === "cockpit";
     els.view.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corView === state.view)));
-    els.hint.textContent = cockpit ? "Ziehen zum Umsehen · Mausrad zum Zoomen" : "Ziehen zum Drehen · Mausrad zum Zoomen";
+    els.hint.textContent = cockpit && state.page === "example" ? "Ziehen zum Umsehen · Mausrad zum Zoomen" : "Ziehen zum Drehen · Mausrad zum Zoomen";
     applyVis();
   }
   function labels() {
@@ -576,6 +702,14 @@
     els.tmO.textContent = `${nf(t, t < 10 ? 2 : 0)} s`;
   }
 
+  function drawGlobe() {
+    spin.rotation.y = spinAngle;
+    gCam.position.set(gDist * Math.cos(gPitch) * Math.sin(gYaw), gDist * Math.sin(gPitch), gDist * Math.cos(gPitch) * Math.cos(gYaw));
+    gCam.lookAt(0, 0, 0);
+    gStars.position.copy(gCam.position);
+    R.render(gScene, gCam);
+  }
+
   function resize() {
     const w = W.clientWidth;
     const h = W.clientHeight;
@@ -586,6 +720,8 @@
     R.setSize(w, h, false);
     cam.aspect = w / h;
     cam.updateProjectionMatrix();
+    gCam.aspect = w / h;
+    gCam.updateProjectionMatrix();
     els.mm.width = els.mm.height = Math.round(112 * dpr);
     return true;
   }
@@ -605,6 +741,11 @@
     // deren Zeitstempel leicht versetzt sein können.
     const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
     last = Math.max(last, now);
+    if (state.page === "globe") {
+      if (gPlaying) spinAngle = (spinAngle + (dt * state.globe.speed * 2 * Math.PI) / TURN_SECONDS) % (2 * Math.PI);
+      drawGlobe();
+      return;
+    }
     if (playing) {
       tau = Math.min(1, Math.max(0, tau + dt / PLAY_SECONDS));
       els.tm.value = Math.round(tau * 1000);
@@ -618,6 +759,7 @@
   let pinch0 = 0;
   let dist0 = 0;
   let fov0 = 60;
+  let gDist0 = 6.2;
   const clampD = d => Math.min(600, Math.max(3, d));
   W.addEventListener("pointerdown", e => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -629,12 +771,16 @@
       pinch0 = Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]);
       dist0 = dist;
       fov0 = fov;
+      gDist0 = gDist;
     }
   });
   W.addEventListener("pointermove", e => {
     if (!ptrs.has(e.pointerId)) return;
     const pr = ptrs.get(e.pointerId);
-    if (ptrs.size === 1) {
+    if (ptrs.size === 1 && state.page === "globe") {
+      gYaw -= (e.clientX - pr[0]) * 0.008;
+      gPitch = Math.min(1.45, Math.max(-1.45, gPitch + (e.clientY - pr[1]) * 0.006));
+    } else if (ptrs.size === 1) {
       if (state.view === "cockpit") {
         lookYaw += (e.clientX - pr[0]) * 0.004;
         lookPitch = Math.min(1.3, Math.max(-1.3, lookPitch + (e.clientY - pr[1]) * 0.004));
@@ -648,7 +794,8 @@
     if (ptrs.size === 2 && pinch0 > 0) {
       const q = [...ptrs.values()];
       const ratio = pinch0 / Math.max(1, Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]));
-      if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov0 * ratio));
+      if (state.page === "globe") gDist = Math.min(12, Math.max(2.2, gDist0 * ratio));
+      else if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov0 * ratio));
       else dist = clampD(dist0 * ratio);
     }
   });
@@ -658,7 +805,8 @@
   W.addEventListener("lostpointercapture", up);
   W.addEventListener("wheel", e => {
     e.preventDefault();
-    if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov * Math.exp(e.deltaY * 0.001)));
+    if (state.page === "globe") gDist = Math.min(12, Math.max(2.2, gDist * Math.exp(e.deltaY * 0.001)));
+    else if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov * Math.exp(e.deltaY * 0.001)));
     else dist = clampD(dist * Math.exp(e.deltaY * 0.001));
   }, { passive: false });
 
@@ -693,8 +841,33 @@
     applyVis();
     persist();
   }));
+  els.pages.forEach(btn => btn.addEventListener("click", () => {
+    state.page = btn.dataset.corPage;
+    syncPage();
+    syncView();
+    persist();
+  }));
+  els.gplay.addEventListener("click", () => setGPlay(!gPlaying));
+  els.gspeed.addEventListener("input", () => {
+    state.globe.speed = Number(els.gspeed.value);
+    els.gspeedO.textContent = `${state.globe.speed}×`;
+    persist();
+  });
+  els.gvis.forEach(input => input.addEventListener("change", () => {
+    state.globe[input.dataset.corG] = input.checked;
+    applyVis();
+    persist();
+  }));
+
   els.reset.addEventListener("click", () => {
+    const page = state.page;
     Object.assign(state, defaults());
+    state.page = page;
+    spinAngle = 0;
+    gYaw = 0.55;
+    gPitch = 0.28;
+    gDist = 6.2;
+    setGPlay(true);
     yaw = 0;
     pitch = 0.2;
     dist = 16;
@@ -707,6 +880,7 @@
     rebuildStatic();
     rebuildDyn();
     setPlay(true);
+    syncPage();
     persist();
   });
 
@@ -714,6 +888,7 @@
   rebuildStatic();
   rebuildDyn();
   setPlay(true);
+  syncPage();
   new ResizeObserver(() => { sized = resize(); }).observe(W);
   window.LinlabCoriolis = { render };
 })();

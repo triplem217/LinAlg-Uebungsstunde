@@ -1494,6 +1494,9 @@
       font-size: 13px;
     }
     #linlab-app .cor-legend i { display: inline-block; width: 16px; height: 4px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
+    #linlab-app .cor-page { display: grid; gap: 12px; align-content: start; }
+    #linlab-app .app-head .cor-pages { margin-left: 8px; }
+    #linlab-app .app-head .cor-pages .quiet-btn { min-height: 30px; padding: 5px 12px; font-size: 13px; }
     /* Kompakte Seitenspalte: alles ohne Scrollen einstellbar */
     #linlab-app .cor-side { padding: 14px 16px; gap: 12px; }
     #linlab-app .cor-side .application-control-section { gap: 6px; padding-top: 10px; }
@@ -1906,6 +1909,10 @@
       <div class="apps-board lk-panel" data-application-panel="coriolis" hidden>
         <header class="app-head">
           <h2>Basiswechsel – Drehende Systeme</h2>
+          <div class="lk-segment cor-pages" role="group" aria-label="Seite">
+            <button class="quiet-btn" type="button" data-cor-page="globe" aria-pressed="true">Globales Koordinatensystem</button>
+            <button class="quiet-btn" type="button" data-cor-page="example" aria-pressed="false">Beispiel</button>
+          </div>
           <strong class="application-live-value" id="cor-status"></strong>
           <button class="app-reset" id="cor-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
         </header>
@@ -1915,15 +1922,39 @@
             <div class="cor-hint" id="cor-hint">Ziehen zum Drehen · Mausrad zum Zoomen</div>
             <canvas class="cor-mm" id="cor-mm" aria-hidden="true"></canvas>
           </div>
-          <div class="cor-legend">
-            <span><i style="background:#ef9f27"></i>raumfest: ursprüngliche Ausrichtung</span>
-            <span><i style="background:#5dcaa5"></i>erdfest: dreht mit, Ziel</span>
+          <div class="cor-legend" data-cor-page-content="globe">
+            <span><i style="background:#5dcaa5"></i>erdfeste Basis e₁, e₂, e₃: dreht mit</span>
+            <span><i style="background:#ef9f27"></i>Erdachse, 23.4° geneigt: raumfest</span>
+            <span><i style="background:#f0997b"></i>Nullmeridian</span>
+          </div>
+          <div class="cor-legend" data-cor-page-content="example" hidden>
+            <span><i style="background:#ef9f27"></i>Geschosskompass: raumfest</span>
+            <span><i style="background:#5dcaa5"></i>Erdkompass und Ziel: drehen mit</span>
             <span><i style="background:#f0997b"></i>Geschoss und Spur am Boden</span>
             <span><i style="background:#c3a6ff"></i>Distanz zum Ziel</span>
           </div>
         </section>
 
         <aside class="application-side cor-side">
+          <div class="cor-page" data-cor-page-content="globe">
+          <section class="application-control-section">
+            <h3>Drehung</h3>
+            <div class="cor-time">
+              <button class="primary-btn" id="cor-gplay" type="button" aria-label="Pause" title="Pause"></button>
+              <label class="application-range"><div>Tempo <output id="cor-gspeedO">1×</output></div><input id="cor-gspeed" type="range" min="0.25" max="4" step="0.25" value="1"></label>
+            </div>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Anzeige</h3>
+            <div class="cor-switches">
+              <label class="checkbox-line" for="cor-g-basis">Basis e₁, e₂, e₃<input id="cor-g-basis" data-cor-g="basis" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-g-axis">Erdachse<input id="cor-g-axis" data-cor-g="axis" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-g-grid">Gradnetz<input id="cor-g-grid" data-cor-g="grid" type="checkbox" checked></label>
+            </div>
+          </section>
+          </div>
+          <div class="cor-page" data-cor-page-content="example" hidden>
           <section class="application-control-section">
             <h3>Flug</h3>
             <div class="cor-time">
@@ -1952,12 +1983,14 @@
             <h3>Anzeige</h3>
             <div class="cor-switches">
               <label class="checkbox-line" for="cor-t-hud">Live-Anzeigen<input id="cor-t-hud" data-cor-t="hud" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-t-compass">Raumfester Kompass<input id="cor-t-compass" data-cor-t="compass" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-earthCompass">Erdkompass<input id="cor-t-earthCompass" data-cor-t="earthCompass" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-compass">Geschosskompass<input id="cor-t-compass" data-cor-t="compass" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-t-stars">Sternenhimmel<input id="cor-t-stars" data-cor-t="stars" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-t-target">Ziel und Distanz<input id="cor-t-target" data-cor-t="target" type="checkbox" checked></label>
             </div>
           </section>
+          </div>
         </aside>
       </div>
 
@@ -2014,7 +2047,7 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-24-10"></script>
+  <script src="./coriolis.js?v=2026-11-25-2"></script>
   <script>
   (() => {
     "use strict";
