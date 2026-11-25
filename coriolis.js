@@ -23,10 +23,15 @@
   const PLAY_SECONDS = 12;     // jeder Flug dauert im Bild 12 s
   // Artillerie: 30 km in 70 s. Bei anderer Schussweite bleibt der Abschusswinkel gleich, also T ∝ √D.
   const BASE = { D: 30000, T: 70 };
-  const K_MAX = 100;           // stärkste Überhöhung der Erddrehung im Bild
+  // Echte Erddrehung 1/240 °/s, im Bild mit einem Faktor beschleunigt. Feste Stufen, damit runde Zahlen erscheinen.
+  // ×3600 heisst: eine Sekunde im Bild ist eine Stunde, ein Tag dauert 24 s.
+  const SCALE_GLOBE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 3600, 5000, 10000];
+  const SCALE_EXAMPLE = [1, 2, 3, 5, 10, 20, 30, 50, 100];
+  const nearest = (list, x) => list.reduce((a, b) => (Math.abs(Math.log(b / x)) < Math.abs(Math.log(a / x)) ? b : a));
   const COL = { sky: 0x0b1626, ground: 0x13211a, gmin: 0x22362a, gmaj: 0x3b5c46, amber: 0xef9f27, teal: 0x5dcaa5, coral: 0xf0997b, dist: 0xc3a6ff };
   const DIST_CSS = "#c3a6ff";
-  const RING = [1.6, 2.3];     // gleicher Radius für Ziel und Aufschlagpunkt
+  const RING = [1.6, 2.3];       // Ziel (grün, liegt oben)
+  const RING_LAND = [1.9, 2.6];  // Aufschlagpunkt (orange): etwas grösser, damit er unter dem Ziel als Rand sichtbar bleibt
   const AZN = { 0: "Nord", 45: "Nordost", 90: "Ost", 135: "Südost", 180: "Süd", 225: "Südwest", 270: "West", 315: "Nordwest" };
   const PMIN = (-55 * Math.PI) / 180;
   const PMAX = (85 * Math.PI) / 180;
@@ -45,31 +50,34 @@
     const d = (Math.abs(r) * 180) / Math.PI;
     return `${nf(d, d >= 1 ? 2 : d >= 0.1 ? 3 : 4)}°`;
   };
-  const fmtK = k => (k < 10 ? nf(k, 1) : Math.round(k).toLocaleString("de-CH"));
+  const fmtK = k => Math.round(k).toLocaleString("de-CH");
 
   // ---------- Zustand ----------
+  // Beim Öffnen sind nur Sternenhimmel und Geschosskompass an; die Anzeigen werden darum nicht gespeichert.
   const defaults = () => ({
-    page: "globe", dist: 30, ac: 100, lat: 47, az: 0, view: "chase",
-    vis: { hud: true, earthCompass: true, compass: true, stars: true, mm: true, target: true },
-    globe: { speed: 1, axis: true, basis: true, grid: true }
+    page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
+    vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false },
+    globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
   const state = defaults();
   (() => {
     const s = saved.load();
     if (!s) return;
     state.dist = Math.round(K.num(s.dist, 5, 50, state.dist));
-    state.ac = Math.round(K.num(s.ac, 0, 100, state.ac));
+    state.scale = nearest(SCALE_EXAMPLE, K.num(s.scale, 1, 100, state.scale));
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
     state.view = K.oneOf(s.view, ["chase", "cockpit"], state.view);
     state.page = K.oneOf(s.page, ["globe", "example"], state.page);
     if (s.globe) {
-      state.globe.speed = K.num(s.globe.speed, 0.25, 4, state.globe.speed);
+      state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
       ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
     }
-    if (s.vis) Object.keys(state.vis).forEach(key => { state.vis[key] = K.bool(s.vis[key], state.vis[key]); });
   })();
-  const persist = () => saved.save(state);
+  const persist = () => {
+    const { vis, ...rest } = state;
+    saved.save(rest);
+  };
 
   let tau = 0;
   let playing = true;
@@ -80,6 +88,7 @@
   let fullPath;
   let tgt;
   let earthCompass;
+  let launchPad;
   let landRing;
   let targetRing;
   let targetPost;
@@ -121,7 +130,7 @@
     const T = BASE.T * Math.sqrt(D / BASE.D);
     const lat = (state.lat * Math.PI) / 180;
     const A = (state.az * Math.PI) / 180;
-    const k = Math.pow(K_MAX, state.ac / 100);
+    const k = state.scale;
     const vh = D / T;
     const vz = (G * T) / 2;
     const apex = (G * T * T) / 8;
@@ -222,9 +231,9 @@
     grp.add(new THREE.Mesh(gg, new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, fog: false })));
     return grp;
   }
-  function ringAt(az, g, col, lift) {
+  function ringAt(az, g, col, lift, radii) {
     const P = surf(az, g, lift * p.u);
-    const m = new THREE.Mesh(new THREE.RingGeometry(RING[0], RING[1], 48), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(new THREE.RingGeometry(radii[0], radii[1], 48), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide }));
     m.position.copy(P);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normalAt(az, g));
     return m;
@@ -254,7 +263,6 @@
 
   // ---------- Seite «Globales Koordinatensystem»: Erde mit geneigter Achse und erdfester Basis ----------
   const TILT = (23.44 * Math.PI) / 180;
-  const TURN_SECONDS = 20;                 // eine Erdumdrehung dauert im Bild 20 s (bei Tempo 1×)
   const gScene = new THREE.Scene();
   const gCam = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
   const gStars = stars.clone();
@@ -387,10 +395,10 @@
     earthCompass = ticks(400, COL.teal, "#5DCAA5", true);
     gS.add(earthCompass);
     iS.add(ticks(400, COL.amber, "#EF9F27", false));
-    const ld = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshBasicMaterial({ color: 0xd3d1c7 }));
-    ld.rotation.x = -Math.PI / 2;
-    ld.position.y = 0.06;
-    gS.add(ld);
+    launchPad = new THREE.Mesh(new THREE.CircleGeometry(0.9, 32), new THREE.MeshBasicMaterial({ color: 0xd3d1c7 }));
+    launchPad.rotation.x = -Math.PI / 2;
+    launchPad.position.y = 0.06;
+    gS.add(launchPad);
   }
 
   function rebuildDyn() {
@@ -411,10 +419,10 @@
     iD.add(trail);
     gtrack = new THREE.Line(geo(gt), new THREE.LineBasicMaterial({ color: COL.coral }));
     gD.add(gtrack);
-    landRing = ringAt(p.A, p.D, COL.coral, 0.16);
+    landRing = ringAt(p.A, p.D, COL.coral, 0.12, RING_LAND);
     iD.add(landRing);
     tgt = new THREE.Group();
-    targetRing = ringAt(p.A, p.D, COL.teal, 0.12);
+    targetRing = ringAt(p.A, p.D, COL.teal, 0.16, RING);
     tgt.add(targetRing);
     const b = surf(p.A, p.D, 0);
     const n = normalAt(p.A, p.D);
@@ -448,8 +456,8 @@
     tmO: $("cor-tmO"),
     dist: $("cor-dist"),
     distO: $("cor-distO"),
-    ac: $("cor-ac"),
-    acO: $("cor-acO"),
+    scale: $("cor-scale"),
+    scaleO: $("cor-scaleO"),
     lat: $("cor-lat"),
     latO: $("cor-latO"),
     az: $("cor-az"),
@@ -460,8 +468,8 @@
     pages: [...root.querySelectorAll("[data-cor-page]")],
     pageContent: [...root.querySelectorAll("[data-cor-page-content]")],
     gplay: $("cor-gplay"),
-    gspeed: $("cor-gspeed"),
-    gspeedO: $("cor-gspeedO"),
+    gscale: $("cor-gscale"),
+    gscaleO: $("cor-gscaleO"),
     gvis: [...root.querySelectorAll("[data-cor-g]")]
   };
   const ICON_PLAY = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>';
@@ -478,6 +486,7 @@
     const cockpit = state.view === "cockpit";
     iS.visible = state.vis.compass;                  // Geschosskompass (raumfest)
     if (earthCompass) earthCompass.visible = state.vis.earthCompass;
+    if (launchPad) launchPad.visible = !cockpit;      // im Geschoss sässe man direkt über der Abschussplatte
     stars.visible = state.vis.stars;
     const globe = state.page === "globe";
     els.hud.hidden = globe || !state.vis.hud;
@@ -500,8 +509,8 @@
   function syncPage() {
     els.pages.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corPage === state.page)));
     els.pageContent.forEach(el => { el.hidden = el.dataset.corPageContent !== state.page; });
-    els.gspeed.value = state.globe.speed;
-    els.gspeedO.textContent = `${state.globe.speed}×`;
+    els.gscale.value = SCALE_GLOBE.indexOf(state.globe.scale);
+    els.gscaleO.textContent = `×${fmtK(state.globe.scale)}`;
     els.gvis.forEach(input => { input.checked = state.globe[input.dataset.corG]; });
     setGPlay(gPlaying);
     applyVis();
@@ -522,12 +531,12 @@
     const l = state.lat;
     els.latO.textContent = `${Math.abs(l)}°${l > 0 ? " N" : l < 0 ? " S" : ""}`;
     els.azO.textContent = AZN[state.az] || `${state.az}°`;
-    els.acO.textContent = `×${fmtK(p.k)}`;
+    els.scaleO.textContent = `×${fmtK(p.k)}`;
     els.distO.textContent = `${state.dist} km`;
     els.status.textContent = `Artillerie · ${state.dist} km`;
     els.vis.forEach(input => { input.checked = state.vis[input.dataset.corT]; });
     els.dist.value = state.dist;
-    els.ac.value = state.ac;
+    els.scale.value = SCALE_EXAMPLE.indexOf(state.scale);
     els.lat.value = state.lat;
     els.az.value = state.az;
     syncView();
@@ -566,39 +575,43 @@
     const ox = S / 2;
     const oy = S * 0.88;
     const tp = (g, d) => [ox + g * Math.sin(d) * sc, oy - g * Math.cos(d) * sc];
+    // Im Geschoss: raumfeste Karte, der Flug ist gerade und das Ziel dreht mit der Erde weg.
+    // Von hinten: erdfeste Karte, das Ziel steht still und die Spur am Boden ist gebogen.
+    const inertial = state.view === "cockpit";
+    const rot = inertial ? -th : 0;
     x.lineWidth = 1.5 * dpr;
     x.lineCap = "round";
     x.setLineDash([4 * dpr, 3 * dpr]);
     x.strokeStyle = "#5DCAA5";
     x.beginPath();
     x.moveTo(ox, oy);
-    x.lineTo(...tp(D, 0));
+    x.lineTo(...tp(D, rot));
     x.stroke();
     x.strokeStyle = "#EF9F27";
     x.beginPath();
     x.moveTo(ox, oy);
-    x.lineTo(...tp(D * 1.08, th));
+    x.lineTo(...tp(D * 1.08, th + rot));
     x.stroke();
     x.setLineDash([]);
-    const c = tp(p.vh * t, th);
+    const c = tp(p.vh * t, th + rot);
     if (state.vis.target) {
       if (tau >= 1) {
         x.strokeStyle = DIST_CSS;
         x.beginPath();
         x.moveTo(c[0], c[1]);
-        x.lineTo(...tp(D, 0));
+        x.lineTo(...tp(D, rot));
         x.stroke();
       }
       x.strokeStyle = "#5DCAA5";
       x.beginPath();
-      x.arc(...tp(D, 0), 4 * dpr, 0, 7);
+      x.arc(...tp(D, rot), 4 * dpr, 0, 7);
       x.stroke();
     }
     x.strokeStyle = "#F0997B";
     x.beginPath();
     for (let i = 0; i <= 80; i += 1) {
       const ti = (t * i) / 80;
-      const q = tp(p.vh * ti, theta(ti, p.k));
+      const q = tp(p.vh * ti, inertial ? 0 : theta(ti, p.k));
       if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
     }
     x.stroke();
@@ -629,6 +642,21 @@
   }
 
   const tmpV = new THREE.Vector3();
+  const ndc = new THREE.Vector3();
+  const HOVER_MIN = 6;   // so nahe kommt die Kamera den Kreisen höchstens
+  // Kamera an Stelle «from» (nicht unter den Boden) mit Blick auf «focus»
+  function placeCam(from, focus) {
+    cam.position.copy(from);
+    const gy = (-(from.x ** 2 + from.z ** 2) * 0.5) / p.Ru + 0.4;
+    if (cam.position.y < gy) cam.position.y = gy;
+    cam.lookAt(focus);
+    cam.updateMatrixWorld();
+  }
+  // Liegt der Punkt q im Bild, mit Abstand zum Rand?
+  function inView(q, mx, my) {
+    ndc.copy(q).project(cam);
+    return ndc.z < 1 && Math.abs(ndc.x) <= mx && Math.abs(ndc.y) <= my;
+  }
   function scaleMarkers() {
     [landRing, targetRing, targetPost].forEach(o => {
       if (!o) return;
@@ -658,32 +686,56 @@
     dropG.attributes.position.needsUpdate = true;
     if (state.view === "cockpit") {
       // Im Geschoss: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
-      // obwohl das Geschoss geradeaus fliegt. Kurz vor dem Ziel bleibt die Kamera so weit weg stehen,
-      // dass beide Kreise im Bild bleiben, und schaut auf ihre Mitte.
-      const land = surf(p.A, p.D, 0.16 * p.u);
-      const goal = surf(p.A, p.D, 0.12 * p.u).applyAxisAngle(Y, th);
-      const mid = land.clone().add(goal).multiplyScalar(0.5);
-      const fit = Math.max(0.15, Math.tan(((fov * Math.PI) / 180) * 0.4) - 0.06);
-      const needed = Math.max(6, (land.distanceTo(goal) / 2) / fit);
-      // Schwebepunkt: hinter und über der Mitte, etwa auf der Anflugbahn (40° über dem Boden).
-      // Zwischen 1.3·needed und needed gleitet die Kamera weich vom Geschoss dorthin.
-      const away = P0.distanceTo(mid);
-      const back = new THREE.Vector3(-Math.sin(p.A), 0, Math.cos(p.A)).multiplyScalar(Math.cos(0.7)).add(new THREE.Vector3(0, Math.sin(0.7), 0));
-      const hover = mid.clone().addScaledVector(back, needed);
-      const glide = K.clamp((1.3 * needed - away) / (0.3 * needed), 0, 1);
-      cam.position.copy(P0).lerp(hover, glide * glide * (3 - 2 * glide));
-      const gy = (-(cam.position.x ** 2 + cam.position.z ** 2) * 0.5) / p.Ru + 0.4;
-      if (cam.position.y < gy) cam.position.y = gy;
-      // Blickziel wandert beim Anflug vom Aufschlagpunkt zur Mitte beider Kreise
-      const blend = K.clamp(1 - (away - needed) / (2 * needed), 0, 1);
-      const focus = land.clone().lerp(mid, blend);
-      let dir = focus.sub(cam.position);
-      dir = dir.lengthSq() > 1e-12 ? dir.normalize() : new THREE.Vector3(Math.sin(p.A), -0.35, -Math.cos(p.A)).normalize();
-      dir.applyAxisAngle(Y, lookYaw);
-      const right = new THREE.Vector3().crossVectors(dir, Y);
-      if (right.lengthSq() > 1e-9) dir.applyAxisAngle(right.normalize(), lookPitch);
+      // obwohl das Geschoss geradeaus fliegt. Damit beide Kreise im Bild bleiben, schwenkt der Blick nur so
+      // weit zum Ziel hin wie nötig. Reicht das nicht mehr, bleibt die Kamera zurück und schwebt hinter
+      // den Kreisen. Alles hängt nur von der Zeit ab, darum funktioniert auch das Zurückspulen.
       if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
-      cam.lookAt(cam.position.clone().add(dir));
+      const land = surf(p.A, p.D, 0.12 * p.u);
+      const goal = surf(p.A, p.D, 0.16 * p.u).applyAxisAngle(Y, th);
+      const mid = land.clone().add(goal).multiplyScalar(0.5);
+      const tanH = Math.tan((fov * Math.PI) / 360);
+      const ring = (RING_LAND[1] + 0.2) / 45;             // Kreisradius im Bild, siehe scaleMarkers()
+      const mx = Math.max(0.2, 0.86 - ring / (tanH * cam.aspect));
+      const my = Math.max(0.2, 0.8 - ring / tanH);
+      const fits = (from, w) => {
+        placeCam(from, land.clone().lerp(goal, w));
+        return cam.position.distanceTo(land) >= HOVER_MIN && cam.position.distanceTo(goal) >= HOVER_MIN
+          && inView(land, mx, my) && inView(goal, mx, my);
+      };
+      // Schwebepunkt hinter und über der Mitte, etwa auf der Anflugbahn (40° über dem Boden)
+      const angle = Math.min(Math.atan(mx * tanH * cam.aspect), Math.atan(my * tanH));
+      const back = new THREE.Vector3(-Math.sin(p.A), 0, Math.cos(p.A)).multiplyScalar(Math.cos(0.7)).add(new THREE.Vector3(0, Math.sin(0.7), 0));
+      const hover = mid.clone().addScaledVector(back, Math.max(1.5 * HOVER_MIN, (1.15 * land.distanceTo(goal)) / 2 / Math.tan(angle)));
+      // 1. Wo steht die Kamera? Im Geschoss oder, falls nötig, so wenig wie möglich Richtung Schwebepunkt zurück.
+      let from = P0;
+      if (!fits(P0, 0.5)) {
+        let lo = 0;
+        let hi = 1;
+        for (let i = 0; i < 16; i += 1) {
+          const m = (lo + hi) / 2;
+          if (fits(P0.clone().lerp(hover, m), 0.5)) hi = m; else lo = m;
+        }
+        from = P0.clone().lerp(hover, hi);
+      }
+      // 2. Wohin schaut sie? Auf den Aufschlagpunkt, nur so weit zum Ziel geschwenkt wie nötig.
+      let w = 0;
+      if (!fits(from, 0)) {
+        let lo = 0;
+        let hi = 0.5;
+        for (let i = 0; i < 14; i += 1) {
+          const m = (lo + hi) / 2;
+          if (fits(from, m)) hi = m; else lo = m;
+        }
+        w = hi;
+      }
+      placeCam(from, land.clone().lerp(goal, w));
+      // Umsehen mit der Maus kommt obendrauf
+      if (lookYaw || lookPitch) {
+        const dir = cam.getWorldDirection(new THREE.Vector3()).applyAxisAngle(Y, lookYaw);
+        const right = new THREE.Vector3().crossVectors(dir, Y);
+        if (right.lengthSq() > 1e-9) dir.applyAxisAngle(right.normalize(), lookPitch);
+        cam.lookAt(cam.position.clone().add(dir));
+      }
     } else {
       if (cam.fov !== 55) { cam.fov = 55; cam.updateProjectionMatrix(); }
       const f = new THREE.Vector3(Math.sin(p.A + yaw), 0, -Math.cos(p.A + yaw));
@@ -742,7 +794,7 @@
     const dt = last ? Math.min(0.1, Math.max(0, (now - last) / 1000)) : 0;
     last = Math.max(last, now);
     if (state.page === "globe") {
-      if (gPlaying) spinAngle = (spinAngle + (dt * state.globe.speed * 2 * Math.PI) / TURN_SECONDS) % (2 * Math.PI);
+      if (gPlaying) spinAngle = (spinAngle + dt * state.globe.scale * OM) % (2 * Math.PI);
       drawGlobe();
       return;
     }
@@ -816,7 +868,12 @@
     syncView();
     persist();
   }));
-  [["lat", els.lat], ["az", els.az], ["ac", els.ac]].forEach(([key, input]) => {
+  els.scale.addEventListener("input", () => {
+    state.scale = SCALE_EXAMPLE[Number(els.scale.value)];
+    rebuildDyn();
+    persist();
+  });
+  [["lat", els.lat], ["az", els.az]].forEach(([key, input]) => {
     input.addEventListener("input", () => {
       state[key] = Number(input.value);
       rebuildDyn();
@@ -842,15 +899,16 @@
     persist();
   }));
   els.pages.forEach(btn => btn.addEventListener("click", () => {
+    if (btn.dataset.corPage === "example" && state.page !== "example") setPlay(false);   // Flug startet nie von selbst
     state.page = btn.dataset.corPage;
     syncPage();
     syncView();
     persist();
   }));
   els.gplay.addEventListener("click", () => setGPlay(!gPlaying));
-  els.gspeed.addEventListener("input", () => {
-    state.globe.speed = Number(els.gspeed.value);
-    els.gspeedO.textContent = `${state.globe.speed}×`;
+  els.gscale.addEventListener("input", () => {
+    state.globe.scale = SCALE_GLOBE[Number(els.gscale.value)];
+    els.gscaleO.textContent = `×${fmtK(state.globe.scale)}`;
     persist();
   });
   els.gvis.forEach(input => input.addEventListener("change", () => {
@@ -879,7 +937,7 @@
     p = params();
     rebuildStatic();
     rebuildDyn();
-    setPlay(true);
+    setPlay(false);
     syncPage();
     persist();
   });
@@ -887,7 +945,7 @@
   p = params();
   rebuildStatic();
   rebuildDyn();
-  setPlay(true);
+  setPlay(false);
   syncPage();
   new ResizeObserver(() => { sized = resize(); }).observe(W);
   window.LinlabCoriolis = { render };

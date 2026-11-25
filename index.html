@@ -1455,8 +1455,8 @@
     #linlab-app .basis-vbig + .basis-vbig { margin-top: 6px; }
 
     /* Coriolis */
-    #linlab-app .cor-visual { grid-template-rows: minmax(0, 1fr) auto; }
-    #linlab-app .cor-wrap { position: relative; min-height: 320px; overflow: hidden; background: #0b1626; border-radius: var(--radius) var(--radius) 0 0; touch-action: none; }
+    #linlab-app .cor-visual { grid-template-rows: minmax(0, 1fr); }
+    #linlab-app .cor-wrap { position: relative; min-height: 320px; overflow: hidden; background: #0b1626; border-radius: var(--radius); touch-action: none; }
     #linlab-app .cor-wrap canvas.cor-gl { position: absolute; inset: 0; display: block; width: 100%; height: 100%; cursor: grab; }
     #linlab-app .cor-wrap canvas.cor-gl:active { cursor: grabbing; }
     #linlab-app .cor-hud {
@@ -1483,18 +1483,8 @@
       pointer-events: none;
     }
     #linlab-app .cor-mm { position: absolute; right: 10px; bottom: 10px; width: 112px; height: 112px; border-radius: 10px; pointer-events: none; }
-    #linlab-app .cor-legend {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px 18px;
-      padding: 10px 16px;
-      border-top: 1px solid var(--line);
-      background: var(--panel-2);
-      color: var(--muted);
-      font-size: 13px;
-    }
-    #linlab-app .cor-legend i { display: inline-block; width: 16px; height: 4px; margin-right: 6px; border-radius: 2px; vertical-align: middle; }
     #linlab-app .cor-page { display: grid; gap: 12px; align-content: start; }
+    #linlab-app .cor-side .cor-rate div { min-height: 18px; }
     #linlab-app .app-head .cor-pages { margin-left: 8px; }
     #linlab-app .app-head .cor-pages .quiet-btn { min-height: 30px; padding: 5px 12px; font-size: 13px; }
     /* Kompakte Seitenspalte: alles ohne Scrollen einstellbar */
@@ -1922,26 +1912,16 @@
             <div class="cor-hint" id="cor-hint">Ziehen zum Drehen · Mausrad zum Zoomen</div>
             <canvas class="cor-mm" id="cor-mm" aria-hidden="true"></canvas>
           </div>
-          <div class="cor-legend" data-cor-page-content="globe">
-            <span><i style="background:#5dcaa5"></i>erdfeste Basis e₁, e₂, e₃: dreht mit</span>
-            <span><i style="background:#ef9f27"></i>Erdachse, 23.4° geneigt: raumfest</span>
-            <span><i style="background:#f0997b"></i>Nullmeridian</span>
-          </div>
-          <div class="cor-legend" data-cor-page-content="example" hidden>
-            <span><i style="background:#ef9f27"></i>Geschosskompass: raumfest</span>
-            <span><i style="background:#5dcaa5"></i>Erdkompass und Ziel: drehen mit</span>
-            <span><i style="background:#f0997b"></i>Geschoss und Spur am Boden</span>
-            <span><i style="background:#c3a6ff"></i>Distanz zum Ziel</span>
-          </div>
         </section>
 
         <aside class="application-side cor-side">
           <div class="cor-page" data-cor-page-content="globe">
           <section class="application-control-section">
             <h3>Drehung</h3>
+            <div class="application-range cor-rate"><div>Erdrotation <output>1/240 °/s</output></div></div>
             <div class="cor-time">
               <button class="primary-btn" id="cor-gplay" type="button" aria-label="Pause" title="Pause"></button>
-              <label class="application-range"><div>Tempo <output id="cor-gspeedO">1×</output></div><input id="cor-gspeed" type="range" min="0.25" max="4" step="0.25" value="1"></label>
+              <label class="application-range"><div>Skalierung <output id="cor-gscaleO">×3600</output></div><input id="cor-gscale" type="range" min="0" max="13" step="1" value="11"></label>
             </div>
           </section>
 
@@ -1966,7 +1946,8 @@
 
           <section class="application-control-section">
             <h3>Erde</h3>
-            <label class="application-range"><div>Erddrehung <output id="cor-acO"></output></div><input id="cor-ac" type="range" min="0" max="100" step="1" value="100"></label>
+            <div class="application-range cor-rate"><div>Erdrotation <output>1/240 °/s</output></div></div>
+            <label class="application-range"><div>Skalierung <output id="cor-scaleO">×100</output></div><input id="cor-scale" type="range" min="0" max="8" step="1" value="8"></label>
             <label class="application-range"><div>Breitengrad <output id="cor-latO"></output></div><input id="cor-lat" type="range" min="-90" max="90" step="1" value="47"></label>
             <label class="application-range"><div>Schussrichtung <output id="cor-azO"></output></div><input id="cor-az" type="range" min="0" max="355" step="5" value="0"></label>
           </section>
@@ -1982,12 +1963,12 @@
           <section class="application-control-section">
             <h3>Anzeige</h3>
             <div class="cor-switches">
-              <label class="checkbox-line" for="cor-t-hud">Live-Anzeigen<input id="cor-t-hud" data-cor-t="hud" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-t-earthCompass">Erdkompass<input id="cor-t-earthCompass" data-cor-t="earthCompass" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-hud">Live-Anzeigen<input id="cor-t-hud" data-cor-t="hud" type="checkbox"></label>
+              <label class="checkbox-line" for="cor-t-earthCompass">Erdkompass<input id="cor-t-earthCompass" data-cor-t="earthCompass" type="checkbox"></label>
               <label class="checkbox-line" for="cor-t-compass">Geschosskompass<input id="cor-t-compass" data-cor-t="compass" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-t-stars">Sternenhimmel<input id="cor-t-stars" data-cor-t="stars" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-t-target">Ziel und Distanz<input id="cor-t-target" data-cor-t="target" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox"></label>
+              <label class="checkbox-line" for="cor-t-target">Ziel und Distanz<input id="cor-t-target" data-cor-t="target" type="checkbox"></label>
             </div>
           </section>
           </div>
@@ -2047,7 +2028,7 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-25-2"></script>
+  <script src="./coriolis.js?v=2026-11-25-4"></script>
   <script>
   (() => {
     "use strict";
