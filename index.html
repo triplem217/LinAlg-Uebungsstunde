@@ -1466,17 +1466,6 @@
       pointer-events: none;
     }
     #linlab-app .cor-hud .cor-dim { color: #9fb0c2; }
-    #linlab-app .cor-hint {
-      position: absolute;
-      top: 10px;
-      right: 10px;
-      padding: 6px 10px;
-      border-radius: 10px;
-      background: rgba(8, 16, 28, 0.75);
-      color: #e8edf3;
-      font-size: 12px;
-      pointer-events: none;
-    }
     #linlab-app .cor-tip {
       position: absolute;
       padding: 4px 9px;
@@ -1907,7 +1896,7 @@
           <h2>Basiswechsel – Drehende Systeme</h2>
           <div class="lk-segment cor-pages" role="group" aria-label="Seite">
             <button class="quiet-btn" type="button" data-cor-page="globe" aria-pressed="true">Globales Koordinatensystem</button>
-            <button class="quiet-btn" type="button" data-cor-page="example" aria-pressed="false">Beispiel</button>
+            <button class="quiet-btn" type="button" data-cor-page="example" aria-pressed="false">Auf der Erde</button>
             <button class="quiet-btn" type="button" data-cor-page="space" aria-pressed="false">Aus dem Weltraum</button>
           </div>
           <button class="app-reset" id="cor-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
@@ -1915,7 +1904,6 @@
         <section class="lk-visual cor-visual" aria-label="Ein Geschoss fliegt raumfest geradeaus, während sich die Erde mit ihrem Kompass darunter wegdreht">
           <div class="cor-wrap" id="cor-wrap">
             <div class="cor-hud" id="cor-hud"></div>
-            <div class="cor-hint" id="cor-hint">Ziehen zum Drehen · Mausrad zum Zoomen</div>
             <canvas class="cor-mm" id="cor-mm" aria-hidden="true"></canvas>
           </div>
         </section>
@@ -1947,13 +1935,15 @@
               <button class="primary-btn" id="cor-play" type="button" aria-label="Abspielen" title="Abspielen"></button>
               <label class="application-range"><div>Zeit <output id="cor-tmO">0 s</output></div><input id="cor-tm" type="range" min="0" max="1000" step="1" value="0"></label>
             </div>
-            <label class="application-range"><div>Schussweite <output id="cor-distO"></output></div><input id="cor-dist" type="range" min="5" max="50" step="1" value="30"></label>
+            <label class="application-range" data-cor-page-content="example"><div>Schussweite <output id="cor-distO"></output></div><input id="cor-dist" type="range" min="5" max="50" step="1" value="30"></label>
+            <label class="application-range" data-cor-page-content="space"><div>Schussweite <output id="cor-sdistO">6'000 km</output></div><input id="cor-sdist" type="range" min="2000" max="10000" step="100" value="6000"></label>
           </section>
 
           <section class="application-control-section">
             <h3>Erde</h3>
             <div class="application-range cor-rate"><div>Erdrotation <output>1/240 °/s</output></div></div>
-            <label class="application-range"><div>Skalierung <output id="cor-scaleO">×100</output></div><input id="cor-scale" type="range" min="0" max="8" step="1" value="8"></label>
+            <label class="application-range" data-cor-page-content="example"><div>Skalierung <output id="cor-scaleO">×100</output></div><input id="cor-scale" type="range" min="0" max="8" step="1" value="8"></label>
+            <label class="application-range" data-cor-page-content="space"><div>Skalierung <output id="cor-sscaleO">×1</output></div><input id="cor-sscale" type="range" min="0" max="4" step="1" value="0"></label>
             <label class="application-range"><div>Breitengrad <output id="cor-latO"></output></div><input id="cor-lat" type="range" min="-90" max="90" step="1" value="47"></label>
             <label class="application-range"><div>Schussrichtung <output id="cor-azO"></output></div><input id="cor-az" type="range" min="0" max="355" step="5" value="0"></label>
           </section>
@@ -1981,11 +1971,10 @@
           <section class="application-control-section" data-cor-page-content="space">
             <h3>Anzeige</h3>
             <div class="cor-switches">
-              <label class="checkbox-line" for="cor-s-omega">Ω und Drehpfeil<input id="cor-s-omega" data-cor-t="omega" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-omega">Drehvektor Ω<input id="cor-s-omega" data-cor-t="omega" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-s-vel">Geschwindigkeit v<input id="cor-s-vel" data-cor-t="vel" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-acc">Coriolis a<input id="cor-s-acc" data-cor-t="acc" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-mm">Mini-Karte<input id="cor-s-mm" data-cor-t="smm" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-stars">Sternenhimmel<input id="cor-s-stars" data-cor-t="stars" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-acc">Coriolis-Kraft F<input id="cor-s-acc" data-cor-t="acc" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-compass">Kompass<input id="cor-s-compass" data-cor-t="scompass" type="checkbox" checked></label>
             </div>
           </section>
           </div>
@@ -2044,9 +2033,9 @@
   <script src="./vendor/three/three.global.js"></script>
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
-  <script src="./pca.js?v=2026-11-19-5"></script>
+  <script src="./pca.js?v=2026-11-26-1"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
-  <script src="./coriolis.js?v=2026-11-26-8"></script>
+  <script src="./coriolis.js?v=2026-11-26-10"></script>
   <script>
   (() => {
     "use strict";

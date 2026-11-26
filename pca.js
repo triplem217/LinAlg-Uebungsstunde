@@ -487,7 +487,6 @@
       const lab = P3(add(m, scale(B[j], 2.5)));
       K.pill(S, ["b₁", "b₂", "b₃"][j], lab[0], lab[1], colors(c)[j], c, { size: 15 });
     });
-    K.label(S, "Ziehen zum Drehen", box.x + box.w - 10, box.y + box.h - 14 * k, c.muted, { size: 12, weight: 600, align: "right" });
   }
 
   function drawStrips(strips, c, cur) {

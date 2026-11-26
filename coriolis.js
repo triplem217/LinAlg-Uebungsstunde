@@ -27,6 +27,7 @@
   // ×3600 heisst: eine Sekunde im Bild ist eine Stunde, ein Tag dauert 24 s.
   const SCALE_GLOBE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 3600, 5000, 10000];
   const SCALE_EXAMPLE = [1, 2, 3, 5, 10, 20, 30, 50, 100];
+  const SCALE_SPACE = [1, 2, 3, 5, 10];       // Weltraum-Seite: echte Distanzen, darum nur bis ×10
   const nearest = (list, x) => list.reduce((a, b) => (Math.abs(Math.log(b / x)) < Math.abs(Math.log(a / x)) ? b : a));
   const COL = { sky: 0x0b1626, ground: 0x13211a, gmin: 0x22362a, gmaj: 0x3b5c46, amber: 0xef9f27, teal: 0x5dcaa5, coral: 0xf0997b, dist: 0xc3a6ff };
   const DIST_CSS = "#c3a6ff";
@@ -59,7 +60,8 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
-      omega: true, vel: true, acc: true, smm: true },   // die letzten vier: Seite «Aus dem Weltraum»
+      omega: true, vel: true, acc: true, scompass: true },   // die letzten vier: Seite «Aus dem Weltraum»
+    space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Schussweite in km, Skalierung der Erddrehung
     globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
   const state = defaults();
@@ -71,6 +73,10 @@
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
     state.page = K.oneOf(s.page, ["globe", "space", "example"], state.page);
+    if (s.space) {
+      state.space.dist = Math.round(K.num(s.space.dist, 2000, 10000, state.space.dist) / 100) * 100;
+      state.space.scale = nearest(SCALE_SPACE, K.num(s.space.scale, 1, 10, state.space.scale));
+    }
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
       ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
@@ -413,12 +419,14 @@
   let gPitch = 0.28;
   let gDist = 6.2;
 
-  // ---------- Seite «Aus dem Weltraum»: Erde von aussen, Abschussort, Flugbahn (vergrössert) und Vektoren ----------
-  // Dieselbe Situation wie im Beispiel (geteilte Regler und Zeit). Die Bahn folgt dem Modell des Beispiels:
-  // gerader Flug in Richtung A + θ(t) und gebogene Spur am Boden, nur stark vergrössert auf die Kugel gelegt.
+  // ---------- Seite «Aus dem Weltraum»: Erde von aussen, echte Distanzen ----------
+  // Geplant: Grosskreis vom Abschussort in Schussrichtung bis zum Ziel.
+  // Tatsächlich: gleiche Geschwindigkeit, aber die Flugrichtung dreht laufend um 2Ω·sin φ (waagrechter Anteil der
+  // Coriolis-Kraft), φ = Breite unter dem Geschoss. Nordhalbkugel nach rechts, Südhalbkugel nach links.
+  // Für kurze Distanzen ist das genau das Modell der Seite «Auf der Erde».
   const DEG = Math.PI / 180;
-  const VIS_ARC = 0.47;                     // Flugweg im Bild: rund 3000 km statt der echten Schussweite
   const HOME_LON = 8 * DEG;                 // Abschussort in der Schweiz; der Breitengrad kommt vom Regler
+  const SN = 600;                           // Schritte der Bahn
   const sScene = new THREE.Scene();
   const sCam = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
   const sStars = makeStars(2600, true);
@@ -457,44 +465,24 @@
     });
     sSpin.add(segments(c, 0xeef6f8, 0.95));
   })();
-  // Ω entlang der Erdachse mit Drehpfeil (Drehung im Gegenuhrzeigersinn, von Norden her gesehen)
+  // Drehvektor entlang der Erdachse (Drehsinn nach der Rechte-Hand-Regel)
   const omegaGroup = new THREE.Group();
   sScene.add(omegaGroup);
-  const omegaArrow = arrow3(new THREE.Vector3(0, 1, 0), 0.6, COL.amber, 0.013);
+  const omegaArrow = arrow3(new THREE.Vector3(0, 1, 0), 0.6, COL.amber, 0.005);
   omegaArrow.position.set(0, 1, 0);
   omegaGroup.add(omegaArrow);
-  const omegaLabel = txt("Ω", "#EF9F27", 0.2);
-  omegaLabel.position.set(0.14, 1.56, 0);
-  omegaGroup.add(omegaLabel);
-  (() => {
-    const R0 = 0.24;
-    const H0 = 1.3;
-    const END = 1.7 * Math.PI;
-    const pts = [];
-    for (let i = 0; i <= 48; i += 1) {
-      const a = (END * i) / 48;
-      pts.push(new THREE.Vector3(R0 * Math.cos(a), H0, -R0 * Math.sin(a)));
-    }
-    const mat = new THREE.MeshBasicMaterial({ color: COL.amber });
-    omegaGroup.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 64, 0.008, 8), mat));
-    const dir = new THREE.Vector3(-Math.sin(END), 0, -Math.cos(END));
-    const head = new THREE.Mesh(new THREE.ConeGeometry(0.03, 0.08, 16), mat);
-    head.position.copy(pts[48]).addScaledVector(dir, 0.035);
-    head.quaternion.setFromUnitVectors(Y, dir);
-    omegaGroup.add(head);
-  })();
   // Pfeil mit veränderlicher Länge (Schaft gestreckt, Spitze fest)
   const tmpDir = new THREE.Vector3();
-  function makeArrow(color, radius) {
+  function makeArrow(color, radius, headR, headL) {
     const g = new THREE.Group();
     const mat = new THREE.MeshBasicMaterial({ color });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 1, 12), mat);
-    const head = new THREE.Mesh(new THREE.ConeGeometry(radius * 2.6, 1, 16), mat);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 1, 10), mat);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(headR, 1, 16), mat);
     g.add(shaft, head);
     g.userData.set = (origin, vec) => {
       const L = vec.length();
       if (L < 1e-6) return;
-      const hl = Math.min(L * 0.4, radius * 8);
+      const hl = Math.min(L * 0.4, headL);
       shaft.scale.set(1, L - hl, 1);
       shaft.position.set(0, (L - hl) / 2, 0);
       head.scale.set(1, hl, 1);
@@ -510,43 +498,50 @@
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     return m;
   };
-  const sDyn = new THREE.Group();          // erdfest: Spur, Ziellinie, Marken (neu bei jeder Einstellung)
-  sSpin.add(sDyn);
-  const projBall = new THREE.Mesh(new THREE.SphereGeometry(0.022, 20, 12), new THREE.MeshBasicMaterial({ color: COL.coral }));
-  const straightMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: COL.coral }));
-  const vArrow = makeArrow(COL.coral, 0.009);
-  const aArrow = makeArrow(COL.dist, 0.009);
-  const vLabel = txt("v", "#F0997B", 0.17);
-  const aLabel = txt("a", "#C3A6FF", 0.17);
-  sSpin.add(projBall, straightMesh, vArrow, aArrow, vLabel, aLabel);
-  let sp = null;                            // Abschussort: P, Nord N, Ost E (erdfest)
+  const sDyn = new THREE.Group();           // erdfest: Bahnen und Marken (neu bei jeder Einstellung)
+  const sCompass = new THREE.Group();       // erdfester Kompass um den Abschussort
+  sSpin.add(sDyn, sCompass);
+  const projBall = new THREE.Mesh(new THREE.SphereGeometry(0.016, 20, 12), new THREE.MeshBasicMaterial({ color: COL.coral }));
+  const vArrow = makeArrow(COL.coral, 0.0035, 0.012, 0.04);
+  const fArrow = makeArrow(COL.dist, 0.0035, 0.012, 0.04);
+  const vLabel = txt("v", "#F0997B", 0.15);
+  const fLabel = txt("F", "#C3A6FF", 0.15);
+  sSpin.add(projBall, vArrow, fArrow, vLabel, fLabel);
+  let sp = null;                            // Abschussort P mit Nord N und Ost E (erdfest)
+  let sim = null;                           // berechnete Bahn
   let trackDashes = [];
   // Punkt im Winkelabstand sigma vom Abschussort in Richtung alpha (ab Nord im Uhrzeigersinn)
   function geoPoint(sigma, alpha, r = 1) {
     const d = sp.N.clone().multiplyScalar(Math.cos(alpha)).addScaledVector(sp.E, Math.sin(alpha));
     return sp.P.clone().multiplyScalar(Math.cos(sigma)).addScaledVector(d, Math.sin(sigma)).multiplyScalar(r);
   }
-  // Ablenkwinkel auf dieser Seite: wie im Beispiel, aber mit dem Breitengrad entlang der (vergrösserten) Bahn.
-  // Seitliche Verschiebung d(t) = ∫₀ᵗ∫₀^τ 2Ω·sin φ(s)·v ds dτ, im Bild als Drehung der Flugrichtung um θ(t) = d(t)/(v·t).
-  // Bei festem Breitengrad ist das genau θ = Ω·sin φ·t wie im Beispiel; vom Äquator nach Norden wächst es langsam an.
-  const SN = 480;
-  let thetaG = null;                        // G(tᵢ) = ∫₀^tᵢ ∫₀^τ sin φ(s) ds dτ an den Stützstellen
-  function thetaS(t) {
-    if (t <= 0 || !thetaG) return 0;
-    const x = Math.min(SN, (t / p.T) * SN);
-    const i = Math.min(SN - 1, Math.floor(x));
-    const g = thetaG[i] + (thetaG[i + 1] - thetaG[i]) * (x - i);
-    return (2 * p.k * OM * g) / t;
-  }
-  const trackAt = (ti, r = 1.004) => geoPoint((VIS_ARC * ti) / p.T, p.A + thetaS(ti), r);
-  function dashedTube(points, color, radius, every = 4, on = 2) {
+  function dashedTube(points, color, radius, period, on) {
     const list = [];
-    for (let i = 0; i + on < points.length; i += every) {
-      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.slice(i, i + on + 1)), 4, radius, 6), new THREE.MeshBasicMaterial({ color }));
+    for (let i = 0; i + on < points.length; i += period) {
+      const curve = new THREE.CatmullRomCurve3(points.slice(i, i + on + 1));
+      const m = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(4, on), radius, 6), new THREE.MeshBasicMaterial({ color }));
       m.userData.end = i + on;
       list.push(m);
     }
     return list;
+  }
+  function buildCompass() {
+    clean(sCompass);
+    const RHO = 0.3;                        // Ringradius auf der Kugel, rund 1900 km
+    const LB = ["N", "30", "60", "O", "120", "150", "S", "210", "240", "W", "300", "330"];
+    const v = [];
+    const push = (a, b) => v.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    for (let d = 0; d < 360; d += 2) push(geoPoint(RHO, d * DEG, 1.003), geoPoint(RHO, (d + 2) * DEG, 1.003));
+    for (let d = 0; d < 360; d += 10) {
+      const maj = d % 30 === 0;
+      push(geoPoint(RHO, d * DEG, 1.003), geoPoint(RHO + (maj ? 0.035 : 0.018), d * DEG, 1.003));
+      if (maj) {
+        const sprite = txt(LB[d / 30], "#5DCAA5", 0.07);
+        sprite.position.copy(geoPoint(RHO + 0.07, d * DEG, 1.01));
+        sCompass.add(sprite);
+      }
+    }
+    sCompass.add(segments(v, COL.teal, 0.95));
   }
   function rebuildSpace() {
     clean(sDyn);
@@ -557,36 +552,46 @@
       N: new THREE.Vector3(-Math.sin(la) * Math.cos(lo), Math.cos(la), Math.sin(la) * Math.sin(lo)),
       E: new THREE.Vector3(-Math.sin(lo), 0, -Math.cos(lo))
     };
-    // sin φ entlang der Bahn (y-Koordinate auf der Einheitskugel), zweimal aufintegriert (Trapezregel)
-    const h = p.T / SN;
-    const sinLat = i => geoPoint((VIS_ARC * i) / SN, p.A).y;
-    thetaG = new Float64Array(SN + 1);
-    let F = 0;
-    let prevS = sinLat(0);
-    let prevF = 0;
+    const D = state.space.dist * 1000;
+    const T = BASE.T * Math.sqrt(D / BASE.D);    // gleicher Abschusswinkel wie im Beispiel: T ∝ √D
+    const A = (state.az * Math.PI) / 180;
+    const k = state.space.scale;
+    const sigma = D / RE;
+    const ds = sigma / SN;
+    const dt = T / SN;
+    // Bahn Schritt für Schritt: ein Stück entlang des Grosskreises, dann die Richtung um 2kΩ·sin φ·dt drehen
+    let q = sp.P.clone();
+    let d = sp.N.clone().multiplyScalar(Math.cos(A)).addScaledVector(sp.E, Math.sin(A));
+    const pos = [q.clone()];
+    const dir = [d.clone()];
+    const side = new THREE.Vector3();
     for (let i = 1; i <= SN; i += 1) {
-      const sI = sinLat(i);
-      F += ((prevS + sI) / 2) * h;
-      thetaG[i] = thetaG[i - 1] + ((prevF + F) / 2) * h;
-      prevS = sI;
-      prevF = F;
+      const nq = q.clone().multiplyScalar(Math.cos(ds)).addScaledVector(d, Math.sin(ds)).normalize();
+      const nd = d.clone().multiplyScalar(Math.cos(ds)).addScaledVector(q, -Math.sin(ds));
+      const turn = -2 * k * OM * ((q.y + nq.y) / 2) * dt;    // negativ = im Uhrzeigersinn = nach rechts
+      side.crossVectors(nq, nd);
+      d = nd.multiplyScalar(Math.cos(turn)).addScaledVector(side, Math.sin(turn)).normalize();
+      q = nq;
+      pos.push(q.clone());
+      dir.push(d.clone());
     }
-    // gebogene Spur am Boden (erdfest), gestrichelt; wird beim Flug nach und nach sichtbar
-    const pts = [];
-    for (let i = 0; i <= N; i += 1) pts.push(trackAt((p.T * i) / N));
-    trackDashes = dashedTube(pts, COL.coral, 0.0055, 6, 3);
+    const planned = [];
+    for (let i = 0; i <= SN; i += 1) planned.push(geoPoint((sigma * i) / SN, A));
+    sim = { D, T, A, k, sigma, pos, dir, planned };
+    // beide Bahnen gestrichelt, Striche rund 190 km lang
+    const period = Math.max(2, Math.round(0.03 / ds));
+    const on = Math.max(1, Math.round(period / 2));
+    trackDashes = dashedTube(pos.map(v => v.clone().multiplyScalar(1.004)), COL.coral, 0.0034, period, on);
     trackDashes.forEach(m => sDyn.add(m));
-    // Ziellinie und Ziel (erdfest)
-    const tl = [];
-    for (let i = 0; i <= 60; i += 1) tl.push(geoPoint((VIS_ARC * i) / 60, p.A, 1.0035));
-    dashedTube(tl, COL.teal, 0.004, 3, 1).forEach(m => sDyn.add(m));
-    const goal = geoPoint(VIS_ARC, p.A, 1.004);
-    sDyn.add(flatMark(new THREE.RingGeometry(0.018, 0.03, 32), COL.teal, goal, goal.clone().normalize()));
-    sDyn.add(flatMark(new THREE.CircleGeometry(0.018, 24), 0xd3d1c7, sp.P.clone().multiplyScalar(1.004), sp.P));
+    dashedTube(planned.map(v => v.clone().multiplyScalar(1.0035)), COL.teal, 0.003, period, on).forEach(m => sDyn.add(m));
+    const goal = planned[SN].clone().multiplyScalar(1.004);
+    sDyn.add(flatMark(new THREE.RingGeometry(0.014, 0.022, 32), COL.teal, goal, goal.clone().normalize()));
+    sDyn.add(flatMark(new THREE.CircleGeometry(0.014, 24), 0xd3d1c7, sp.P.clone().multiplyScalar(1.004), sp.P));
+    buildCompass();
   }
   let sYawOff = 0;
   let sPitchOff = 0;
-  let sDist = 5.4;
+  let sDist = 4.4;
 
   const projM = new THREE.Group();
   projM.add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 16), new THREE.MeshBasicMaterial({ color: COL.coral })));
@@ -692,12 +697,15 @@
   // ---------- Bedienelemente ----------
   const els = {
     hud: $("cor-hud"),
-    hint: $("cor-hint"),
     mm: $("cor-mm"),
     play: $("cor-play"),
     tm: $("cor-tm"),
     tmO: $("cor-tmO"),
     dist: $("cor-dist"),
+    sdist: $("cor-sdist"),
+    sdistO: $("cor-sdistO"),
+    sscale: $("cor-sscale"),
+    sscaleO: $("cor-sscaleO"),
     distO: $("cor-distO"),
     scale: $("cor-scale"),
     scaleO: $("cor-scaleO"),
@@ -734,9 +742,9 @@
     const globe = state.page === "globe";
     const space = state.page === "space";
     els.hud.hidden = state.page !== "example" || !state.vis.hud;
-    els.mm.hidden = globe || (space ? !state.vis.smm : !state.vis.mm);
-    sStars.visible = state.vis.stars;
+    els.mm.hidden = globe || (!space && !state.vis.mm);   // im Weltraum immer da
     omegaGroup.visible = state.vis.omega;
+    sCompass.visible = state.vis.scompass;
     gStars.visible = state.vis.stars;
     globeAxis.visible = state.globe.axis;
     tiltRef.visible = state.globe.axis;
@@ -770,7 +778,7 @@
   function syncView() {
     const cockpit = state.view === "cockpit";
     els.view.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corView === state.view)));
-    els.hint.textContent = cockpit && state.page === "example" ? "Ziehen zum Umsehen · Mausrad zum Zoomen" : "Ziehen zum Drehen · Mausrad zum Zoomen";
+    R.domElement.style.cursor = cockpit && state.page === "example" ? "default" : "";
     applyVis();
   }
   function labels() {
@@ -784,6 +792,10 @@
     els.scale.value = SCALE_EXAMPLE.indexOf(state.scale);
     els.lat.value = state.lat;
     els.az.value = state.az;
+    els.sdist.value = state.space.dist;
+    els.sdistO.textContent = `${state.space.dist.toLocaleString("de-CH")} km`;
+    els.sscale.value = SCALE_SPACE.indexOf(state.space.scale);
+    els.sscaleO.textContent = `×${state.space.scale}`;
     syncView();
   }
 
@@ -807,8 +819,7 @@
       + `Ablenkung ${fmtLen(dv)}${dv > 1e-9 ? " rechts" : dv < -1e-9 ? " links" : ""}`
       + (state.vis.target && tau >= 1 ? `<br><span style="color:${DIST_CSS}">Distanz zum Ziel ${fmtLen(realDistance(t))}</span>` : "");
   }
-  // mix: 1 raumfest (1st POV), 0 erdfest (3rd POV und «Aus dem Weltraum»)
-  function drawMM(t, th, mix = cockpitMix(), showTarget = state.vis.target, thetaFn = ti => theta(ti, p.k)) {
+  function drawMM(t, th) {
     if (els.mm.hidden) return;
     const cv = els.mm;
     const S = cv.width;
@@ -823,6 +834,7 @@
     const tp = (g, d) => [ox + g * Math.sin(d) * sc, oy - g * Math.cos(d) * sc];
     // 1st POV: raumfeste Karte, nur der gerade Flug; das Ziel dreht mit der Erde weg.
     // 3rd POV: erdfeste Karte, das Ziel steht still; gerader Flug und gebogene Spur am Boden zusammen.
+    const mix = cockpitMix();          // 1: raumfest (1st POV), 0: erdfest (3rd POV)
     const rot = -th * mix;
     x.lineWidth = 1.5 * dpr;
     x.lineCap = "round";
@@ -839,7 +851,7 @@
     x.stroke();
     x.setLineDash([]);
     const c = tp(p.vh * t, th + rot);
-    if (showTarget) {
+    if (state.vis.target) {
       if (tau >= 1) {
         x.strokeStyle = DIST_CSS;
         x.beginPath();
@@ -867,7 +879,7 @@
       x.beginPath();
       for (let i = 0; i <= 80; i += 1) {
         const ti = (t * i) / 80;
-        const q = tp(p.vh * ti, thetaFn(ti) + rot);
+        const q = tp(p.vh * ti, theta(ti, p.k) + rot);
         if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
       }
       x.stroke();
@@ -1030,51 +1042,98 @@
   }
 
   const vTmp = new THREE.Vector3();
+  const fmtTime = t => (t < 100 ? `${nf(t, t < 10 ? 2 : 0)} s` : `${Math.floor(t / 60)} min ${String(Math.floor(t % 60)).padStart(2, "0")} s`);
   function drawSpace() {
-    const t = tau * p.T;
-    sSpin.rotation.y = p.k * OM * t;                      // die Erde dreht um ihre Achse (mit der Skalierung)
-    // gebogene Spur bis jetzt
-    const upto = tau * N;
-    trackDashes.forEach(m => { m.visible = m.userData.end <= upto + 0.5; });
-    // gerader Flug (raumfest) vom Abschussort bis zum Geschoss, in der aktuellen Richtung A + θ(t)
-    const alpha = p.A + thetaS(t);
-    const sig = VIS_ARC * tau;
-    straightMesh.geometry.dispose();
-    if (sig > 1e-4) {
-      const line = [];
-      for (let i = 0; i <= 16; i += 1) line.push(geoPoint((sig * i) / 16, alpha, 1.0045));
-      straightMesh.geometry = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(line), 24, 0.006, 6);
-    } else {
-      straightMesh.geometry = new THREE.BufferGeometry();
+    const t = tau * sim.T;
+    sSpin.rotation.y = sim.k * OM * t;                    // die Erde dreht um ihre Achse
+    const x = tau * SN;
+    trackDashes.forEach(m => { m.visible = m.userData.end <= x + 0.5; });
+    const i = Math.min(SN - 1, Math.floor(x));
+    const f = x - i;
+    const at = sim.pos[i].clone().lerp(sim.pos[i + 1], f).normalize();
+    const v = sim.dir[i].clone().lerp(sim.dir[i + 1], f);
+    v.addScaledVector(at, -v.dot(at)).normalize();
+    const pAt = at.clone().multiplyScalar(1.012);
+    const flying = tau < 1;
+    projBall.position.copy(pAt);
+    projBall.visible = flying;
+    // Geschwindigkeit v (relativ zur Erde) und Coriolis-Kraft F = −2m·Ω×v (nur die Richtung, Ω entlang +y)
+    const F = vTmp.crossVectors(v, Y);
+    vArrow.visible = vLabel.visible = state.vis.vel && flying;
+    fArrow.visible = fLabel.visible = state.vis.acc && flying && F.length() > 0.02;
+    vArrow.userData.set(pAt, v.clone().multiplyScalar(0.28));
+    vLabel.position.copy(pAt).addScaledVector(v, 0.34).addScaledVector(at, 0.03);
+    if (fArrow.visible) {
+      fArrow.userData.set(pAt, F.clone().multiplyScalar(0.28));
+      fLabel.position.copy(pAt).addScaledVector(F, 0.28 + 0.06 / F.length()).addScaledVector(at, 0.03);
     }
-    const at = geoPoint(sig, alpha, 1.012);
-    projBall.position.copy(at);
-    projBall.visible = tau < 1;
-    // Geschwindigkeit relativ zur Erde (entlang der Spur) und Coriolis-Beschleunigung a = −2·Ω×v (Richtung)
-    const e = p.T * 0.002;
-    const v = trackAt(Math.min(p.T, t + e)).sub(trackAt(Math.max(0, t - e)));
-    const up = at.clone().normalize();
-    v.addScaledVector(up, -v.dot(up)).normalize();
-    const a = vTmp.crossVectors(v, Y);                    // −Ω×v = v×Ω, Ω zeigt entlang +y
-    const show = tau < 1;
-    vArrow.visible = vLabel.visible = state.vis.vel && show;
-    aArrow.visible = aLabel.visible = state.vis.acc && show && a.length() > 0.02;
-    vArrow.userData.set(at, v.clone().multiplyScalar(0.3));
-    vLabel.position.copy(at).addScaledVector(v, 0.37).addScaledVector(up, 0.03);
-    if (aArrow.visible) {
-      aArrow.userData.set(at, a.clone().multiplyScalar(0.3));
-      aLabel.position.copy(at).addScaledVector(a, 0.3 + 0.07 / a.length()).addScaledVector(up, 0.03);
-    }
-    // Kamera: von schräg oben auf den Abschussort, mit der Maus drehbar
-    const yawS = Math.PI / 2 + HOME_LON + sYawOff;
-    const pitchS = K.clamp(state.lat * DEG * 0.6 + sPitchOff, -1.45, 1.45);
+    // Kamera schaut auf die Mitte der geplanten Bahn (beim Abschuss), mit der Maus drehbar
+    const mid = sim.planned[SN >> 1];
+    const yawS = Math.atan2(mid.x, mid.z) + sYawOff;
+    const pitchS = K.clamp(Math.asin(K.clamp(mid.y, -1, 1)) + sPitchOff, -1.45, 1.45);
     sCam.position.set(sDist * Math.cos(pitchS) * Math.sin(yawS), sDist * Math.sin(pitchS), sDist * Math.cos(pitchS) * Math.cos(yawS));
     sCam.lookAt(0, 0, 0);
     headLight.position.copy(sCam.position);
     sStars.position.copy(sCam.position);
     R.render(sScene, sCam);
-    drawMM(t, thetaS(t), 0, true, thetaS);                // Karte erdfest: gerader Flug und gebogene Spur
-    els.tmO.textContent = `${nf(t, t < 10 ? 2 : 0)} s`;
+    drawSpaceMap(x, at);
+    els.tmO.textContent = fmtTime(t);
+  }
+  // Mini-Karte um den Abschussort: Abstand und Richtung wie vom Abschussort aus gesehen, Schussrichtung oben
+  function drawSpaceMap(x, at) {
+    const cv = els.mm;
+    const S = cv.width;
+    const c = cv.getContext("2d");
+    c.clearRect(0, 0, S, S);
+    c.fillStyle = "rgba(8,16,28,0.78)";
+    c.fillRect(0, 0, S, S);
+    const sc = (S * 0.74) / sim.sigma;
+    const ox = S / 2;
+    const oy = S * 0.88;
+    const proj = q => {
+      const sg = Math.acos(K.clamp(q.dot(sp.P), -1, 1));
+      const b = Math.atan2(q.dot(sp.E), q.dot(sp.N)) - sim.A;
+      return [ox + sg * Math.sin(b) * sc, oy - sg * Math.cos(b) * sc];
+    };
+    const goal = proj(sim.planned[SN]);
+    const now = proj(at);
+    c.lineWidth = 1.5 * dpr;
+    c.lineCap = "round";
+    c.setLineDash([4 * dpr, 3 * dpr]);
+    c.strokeStyle = "#5DCAA5";
+    c.beginPath();
+    c.moveTo(ox, oy);
+    c.lineTo(goal[0], goal[1]);
+    c.stroke();
+    c.strokeStyle = "#F0997B";
+    c.beginPath();
+    const n = Math.max(1, Math.round(x));
+    for (let i = 0; i <= n; i += 1) {
+      const q = proj(sim.pos[Math.min(SN, i)]);
+      if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]);
+    }
+    c.lineTo(now[0], now[1]);
+    c.stroke();
+    c.setLineDash([]);
+    if (tau >= 1) {
+      c.strokeStyle = DIST_CSS;
+      c.beginPath();
+      c.moveTo(now[0], now[1]);
+      c.lineTo(goal[0], goal[1]);
+      c.stroke();
+    }
+    c.strokeStyle = "#5DCAA5";
+    c.beginPath();
+    c.arc(goal[0], goal[1], 4 * dpr, 0, 7);
+    c.stroke();
+    c.fillStyle = "#F0997B";
+    c.beginPath();
+    c.arc(now[0], now[1], 3.5 * dpr, 0, 7);
+    c.fill();
+    c.fillStyle = "#D3D1C7";
+    c.beginPath();
+    c.arc(ox, oy, 2.5 * dpr, 0, 7);
+    c.fill();
   }
 
   function resize() {
@@ -1134,13 +1193,12 @@
   let dist0 = 0;
   let fov0 = 60;
   let gDist0 = 6.2;
-  let sDist0 = 5.4;
+  let sDist0 = 4.4;
   const clampD = d => Math.min(600, Math.max(3, d));
   W.addEventListener("pointerdown", e => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     hideTip();
     W.setPointerCapture(e.pointerId);
-    els.hint.hidden = true;
     ptrs.set(e.pointerId, [e.clientX, e.clientY]);
     if (ptrs.size === 2) {
       const q = [...ptrs.values()];
@@ -1162,8 +1220,7 @@
       sPitchOff = K.clamp(sPitchOff + (e.clientY - pr[1]) * 0.006, -2.9, 2.9);
     } else if (ptrs.size === 1) {
       if (state.view === "cockpit") {
-        lookYaw += (e.clientX - pr[0]) * 0.004;
-        lookPitch = Math.min(1.3, Math.max(-1.3, lookPitch + (e.clientY - pr[1]) * 0.004));
+        // 1st POV: Blick fest, nicht verschiebbar
       } else {
         // Drehrichtung beim Ziehen gegenüber dem Original umgekehrt
         yaw += (e.clientX - pr[0]) * 0.008;
@@ -1176,7 +1233,7 @@
       const ratio = pinch0 / Math.max(1, Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]));
       if (state.page === "globe") gDist = Math.min(12, Math.max(2.2, gDist0 * ratio));
       else if (state.page === "space") sDist = Math.min(12, Math.max(1.8, sDist0 * ratio));
-      else if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov0 * ratio));
+      else if (state.view === "cockpit") { /* 1st POV: kein Zoom */ }
       else dist = clampD(dist0 * ratio);
     }
   });
@@ -1210,7 +1267,7 @@
     e.preventDefault();
     if (state.page === "globe") gDist = Math.min(12, Math.max(2.2, gDist * Math.exp(e.deltaY * 0.001)));
     else if (state.page === "space") sDist = Math.min(12, Math.max(1.8, sDist * Math.exp(e.deltaY * 0.001)));
-    else if (state.view === "cockpit") fov = Math.min(90, Math.max(15, fov * Math.exp(e.deltaY * 0.001)));
+    else if (state.view === "cockpit") { /* 1st POV: kein Zoom */ }
     else dist = clampD(dist * Math.exp(e.deltaY * 0.001));
   }, { passive: false });
 
@@ -1243,6 +1300,14 @@
     els.distO.textContent = `${state.dist} km`;
     rebuildPending = true;
     persist();
+  });
+  [["dist", els.sdist, v => Number(v)], ["scale", els.sscale, v => SCALE_SPACE[Number(v)]]].forEach(([key, input, read]) => {
+    input.addEventListener("input", () => {
+      state.space[key] = read(input.value);
+      rebuildSpace();
+      labels();
+      persist();
+    });
   });
   els.tm.addEventListener("input", () => { tau = Number(els.tm.value) / 1000; setPlay(false); });
   els.play.addEventListener("click", () => {
@@ -1285,7 +1350,7 @@
     gDist = 6.2;
     sYawOff = 0;
     sPitchOff = 0;
-    sDist = 5.4;
+    sDist = 4.4;
     setGPlay(true);
     yaw = CHASE_YAW;
     pitch = 0.2;
@@ -1295,7 +1360,6 @@
     lookPitch = 0;
     fov = 60;
     tau = 0;
-    els.hint.hidden = false;
     p = params();
     rebuildStatic();
     rebuildDyn();
