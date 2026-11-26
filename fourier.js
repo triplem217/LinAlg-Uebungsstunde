@@ -5,13 +5,13 @@
   // Komponente k: aₖ · sin(2π fₖ t + φₖ), gezeigt für t von 0 bis 2 (zwei Perioden der Frequenz 1).
   // Die Amplituden aₖ sind die Koordinaten der Schwingung in der «Sinus-Basis».
   // Bild von links nach rechts: Signal (Zeit) → Komponenten (tiefste Frequenz unten) → Spektrum (Frequenz nach rechts,
-  // eine Spitze pro Komponente, Höhe = Amplitude). Gestrichelte Linien verbinden jede Komponente mit ihrer Spitze.
+  // eine Spitze pro Komponente, Höhe = Amplitude). Die Farbe verbindet Komponente und Spitze.
   // Bedienung: Spitze hoch/runter ziehen = Amplitude, Klick auf eine Welle = aus der Summe nehmen,
   // Legende in der Kopfzeile: Farbpunkt = ein/aus, ‹ › = Frequenz (1 bis 10, nie doppelt), ▶ = Ton.
   // Die Phasen werden nur gewürfelt («Neue Schwingung»).
   // «Zerlegen»: Bei einer neuen Schwingung sieht man nur das Signal. Jeder Klick löst die nächste Komponente
-  // (tiefste Frequenz zuerst) heraus: Sie erscheint im Signal, gleitet in ihre Zeile, eine gestrichelte Linie
-  // zieht sich zum Fuss ihrer Spitze im Spektrum und dort wächst ihre Spitze. Im Signal bleibt eine dünne Kopie zurück.
+  // (tiefste Frequenz zuerst) heraus: Sie erscheint im Signal, gleitet in ihre Zeile,
+  // danach wächst ihre Spitze im Spektrum. Im Signal bleibt eine dünne Kopie zurück.
 
   const K = window.LinlabKit;
   const root = document.getElementById("linlab-app");
@@ -29,9 +29,9 @@
   const VOL = 0.16;
   const SHOW_MS = 450;     // Komponente erscheint im Signal
   const GLIDE_MS = 1600;   // … gleitet in ihre Zeile
-  const LINE_MS = 800;     // … gestrichelte Linie zum Spektrum
-  const GROW_MS = 700;     // … Spitze wächst
-  const ANIM_MS = SHOW_MS + GLIDE_MS + LINE_MS + GROW_MS;
+  const PAUSE_MS = 300;    // … kurze Pause
+  const GROW_MS = 800;     // … Spitze wächst
+  const ANIM_MS = SHOW_MS + GLIDE_MS + PAUSE_MS + GROW_MS;
   const CLICK_PX = 5;
   const TAU = 2 * Math.PI;
 
@@ -97,8 +97,7 @@
     return {
       show: part(0, SHOW_MS),
       glide: part(SHOW_MS, GLIDE_MS),
-      line: part(SHOW_MS + GLIDE_MS, LINE_MS),
-      grow: part(SHOW_MS + GLIDE_MS + LINE_MS, GROW_MS),
+      grow: part(SHOW_MS + GLIDE_MS + PAUSE_MS, GROW_MS),
       done: t >= ANIM_MS
     };
   }
@@ -332,13 +331,6 @@
     ctx.stroke();
     ctx.restore();
   }
-  // gestrichelte Verbindung von der Zeile zum Fuss ihrer Spitze (wie im Bild: so kreuzen sich die Linien nicht);
-  // part = wie weit sie schon gezogen ist
-  function connector(L, i, color, part, alpha) {
-    const a = [L.mx1 + 8 * L.k, rowCy(L, i)];
-    const b = [fx(L, fPos[i]), L.base];
-    K.line(S, a, [a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part], color, 1.6, { dash: [6 * L.k, 5 * L.k], alpha });
-  }
   function spike(L, i, color, on, hot, c, grow = 1) {
     const { ctx } = S;
     const [x, yTop] = spikeTop(L, i);
@@ -402,7 +394,6 @@
       K.line(S, [L.mx0, cy], [L.mx1, cy], c.grid, 1);
       K.dot(S, L.mid.x + 8 * k, cy, col[i], comp.on ? 5 : 3);
       strokeWave(wave(comp), L.mx0, L.mx1, cy, rowPpu(L), col[i], hot ? 3.4 : 2.5, comp.on ? 1 : 0.25);
-      connector(L, i, col[i], 1, (comp.on ? 0.55 : 0.2) + (hot ? 0.35 : 0));
       spike(L, i, col[i], comp.on, hot, c);
     });
 
@@ -419,7 +410,6 @@
       }
       strokeWave(wave(comp), lerp(L.tx0, L.mx0), lerp(L.tx1, L.mx1), lerp(timeCy(L), rowCy(L, i)), lerp(timePpu(L), rowPpu(L)),
         color, 2.5 + 0.6 * (1 - e), ph.show);
-      if (ph.line > 0) connector(L, i, color, K.ease(ph.line), 0.55);
       if (ph.grow > 0) spike(L, i, color, comp.on, false, c, K.ease(ph.grow));
     }
   }
