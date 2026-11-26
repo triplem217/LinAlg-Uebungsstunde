@@ -8,7 +8,8 @@
   //   2D: b₂ · 3D Gerade: b₂ und b₃ · 3D Ebene: b₃.
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
   // «Ausreisser» setzt eine enge Wolke (Anzahl per Regler) dorthin, wo sie die Hauptrichtung am stärksten verdreht.
-  // Achsen und Gitter laufen durch den Schwerpunkt; verschiebt er sich, gleiten sie weich mit.
+  // Die Basis hat einen eigenen Ursprung o: bei einer neuen Wolke im Schwerpunkt, danach verschiebt ihn das Training
+  // (senkrecht zur Geraden bzw. Ebene), unabhängig vom festen Koordinatensystem x, y (, z).
   // Bei einer neuen Wolke sind die Streifen unten leer. «Schritt» zeigt vor dem ersten Schritt eine Einführung
   // zum Durchklicken, Komponente um Komponente: Lote auf die Gerade bₖ, dann Flug in den Streifen.
   // «Train» überspringt sie: die Streifen werden von links nach rechts eingeblendet, dann wird trainiert.
@@ -86,10 +87,15 @@
   }
 
   const state = { shape: "random" };
-  const defaults = () => ({
-    dim: 2, target: "line", count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
-    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40), oc2: null, oc3: null, outCount: 10
-  });
+  const defaults = () => {
+    const points2 = cloud2(40);
+    const points3 = cloud3(40);
+    return {
+      dim: 2, target: "line", count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
+      yaw: 0.7, pitch: 0.35, points2, points3, oc2: null, oc3: null, outCount: 10,
+      o2: meanOf(points2, 2), o3: meanOf(points3, 3)   // Ursprung der Basis, anfangs im Schwerpunkt
+    };
+  };
   Object.assign(state, defaults());
   const validPt = (p, d) => Array.isArray(p) && p.length === d && p.every(Number.isFinite) && p.every(v => Math.abs(v) < 50);
   const validPts = (list, d) => Array.isArray(list) && list.length <= MAX_POINTS && list.every(p => validPt(p, d));
@@ -115,6 +121,8 @@
     state.outCount = Math.round(K.num(s.outCount, 1, 50, state.outCount));
     if (validCloud(s.oc2, 2)) state.oc2 = s.oc2;
     if (validCloud(s.oc3, 3)) state.oc3 = s.oc3;
+    state.o2 = validPt(s.o2, 2) ? s.o2 : meanOf(state.points2, 2);
+    state.o3 = validPt(s.o3, 3) ? s.o3 : meanOf(state.points3, 3);
   })();
   const persist = () => saved.save(state);
 
@@ -125,6 +133,8 @@
   const cloud = () => state[cloudKey()];
   const pts = () => (cloud() ? own().concat(cloud().o.map(d => add(cloud().c, d))) : own());
   const isOut = i => Boolean(cloud()) && i >= own().length;
+  const origin = () => (state.dim === 2 ? state.o2 : state.o3);
+  const setOrigin = o => { if (state.dim === 2) state.o2 = o; else state.o3 = o; };
   const keep = () => (state.dim === 2 || state.target === "line" ? 1 : 2);
   const params = () => (state.dim === 2 ? [state.theta * DEG] : [state.alpha * DEG, state.beta * DEG]);
   function frameFrom(v) {
@@ -212,24 +222,28 @@
     return cache;
   }
   const invalidate = () => { cache = null; };
-  function errorAt(v) {
-    const { M, T } = data();
-    if (T < 1e-12) return 0;
-    const B = frameFrom(v);
-    return B.slice(keep()).reduce((s, b) => s + quad(M, b), 0) / T;
+  // Streumatrix um den Ursprung o der Basis: Σ (x − o)(x − o)ᵀ = M + n (m − o)(m − o)ᵀ
+  function scatterAt(o) {
+    const { P, m, M } = data();
+    const q = sub(m, o);
+    return M.map((row, i) => row.map((v, j) => v + P.length * q[i] * q[j]));
   }
-  // Fehleranteil → MSE (mittlerer quadratischer Abstand)
-  function mseOf(frac) {
-    const { P, T } = data();
-    return P.length ? (frac * T) / P.length : 0;
+  // Fehler (MSE): mittlerer quadratischer Abstand der Punkte zur Geraden bzw. Ebene durch o
+  function errorWith(Mo, B) {
+    const n = data().P.length;
+    return n ? B.slice(keep()).reduce((s, b) => s + quad(Mo, b), 0) / n : 0;
   }
+  const errorAt = (v, o = origin()) => errorWith(scatterAt(o), frameFrom(v));
+  // Koordinaten cₖ = bₖ · (x − o). Für das Zeichnen ist m hier der Ursprung der Basis, mean der Schwerpunkt.
   function current() {
-    const { P, m, M, T } = data();
+    const { P, m: mean } = data();
+    const o = origin();
     const B = frameFrom(params());
-    const C = P.map(p => B.map(b => dot(b, sub(p, m))));
-    const shares = B.map(b => (T > 1e-12 ? quad(M, b) / T : 0));
-    const frac = shares.slice(keep()).reduce((a, b) => a + b, 0);
-    return { P, m, B, C, shares, frac, T };
+    const C = P.map(p => B.map(b => dot(b, sub(p, o))));
+    const Mo = scatterAt(o);
+    const To = Mo.reduce((s, r, i) => s + r[i], 0);
+    const shares = B.map(b => (To > 1e-12 ? quad(Mo, b) / To : 0));
+    return { P, m: o, mean, B, C, shares, err: errorWith(Mo, B) };
   }
 
   // ---------- Ausreisserwolke ----------
@@ -303,7 +317,7 @@
   // ---------- Schritt der Suche ----------
   let stepAnim = null;
   let stepCount = 0;
-  // Fehlerverlauf (MSE) vor dem ersten und nach jedem weiteren Schritt. Ändert sich die Ausreisserwolke während
+  // Fehlerverlauf (MSE) vor dem ersten und nach jedem weiteren Schritt. Ändern sich die Punkte während
   // des Trainings, beginnt der nächste Schritt beim neuen Fehler: man sieht den Sprung und wie er wieder sinkt.
   let history = [];
   function resetSearch() {
@@ -322,11 +336,11 @@
   //     Über die Winkel α, β hätte die Suche bei β = ±90° einen toten Punkt: dort bewirkt α nichts,
   //     und über den Pol hinaus geht es nicht. Danach werden α und β aus u zurückgerechnet.
   const keyDir = B => (state.target === "line" ? B[0] : B[2]);
-  function keyError(u) {
-    const { M, T } = data();
-    if (T < 1e-12) return 0;
-    const q = quad(M, u) / T;
-    return state.target === "line" ? 1 - q : q;
+  function keyError(u, Mo) {
+    const n = data().P.length;
+    if (!n) return 0;
+    const tr = Mo.reduce((s, r, i) => s + r[i], 0);
+    return (state.target === "line" ? tr - quad(Mo, u) : quad(Mo, u)) / n;
   }
   const wrapPi = a => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
   // Winkel (α, β), deren entscheidende Richtung ±u ist; von den Möglichkeiten die, die am nächsten bei `near` liegt
@@ -347,49 +361,61 @@
   }
   // Punkt auf dem Grosskreis durch u in Richtung d, Winkel t
   const geo = (u, d, t) => add(scale(u, Math.cos(t)), scale(d, Math.sin(t)));
+  // Ein Schritt dreht die Basis (wie bisher) und verschiebt danach ihren Ursprung o senkrecht zur Geraden
+  // bzw. Ebene in Richtung Schwerpunkt, ebenfalls 70 % des Wegs. Längs der Geraden/Ebene ändert eine
+  // Verschiebung den Fehler nicht, dort bleibt o.
   function doStep() {
     if (stepAnim) return;
     const v = params();
-    const before = errorAt(v);
+    const o = origin();
+    const Mo = scatterAt(o);
+    const before = errorWith(Mo, frameFrom(v));
     const start = performance.now();
+    let rot;
+    let v1 = v;
     if (state.dim === 2) {
+      const f = t => errorWith(Mo, frameFrom([t]));
       const h = 1e-4;
-      const g = (errorAt([v[0] + h]) - errorAt([v[0] - h])) / (2 * h);
+      const g = (f(v[0] + h) - f(v[0] - h)) / (2 * h);
       let to = v;
-      if (Math.abs(g) > 1e-9) {
+      if (Math.abs(g) > 1e-12) {
         const dir = -Math.sign(g);
         let bestT = 0;
         let bestF = before;
         for (let t = 0.5 * DEG; t <= 90 * DEG; t += 0.5 * DEG) {
-          const f = errorAt([v[0] + dir * t]);
-          if (f < bestF) { bestF = f; bestT = t; }
+          const ft = f(v[0] + dir * t);
+          if (ft < bestF) { bestF = ft; bestT = t; }
         }
         to = [v[0] + dir * 0.7 * bestT];
       }
-      stepAnim = { from: v, to, start };
+      rot = { from: v, to };
+      v1 = to;
     } else {
-      const { M, T } = data();
       const u = keyDir(frameFrom(v));
-      // Gefälle des Fehlers: ∇ = ∓2Mu/T, davon nur der Teil senkrecht zu u (entlang der Kugel)
-      let g = scale(M.map(row => dot(row, u)), (state.target === "line" ? -2 : 2) / (T || 1));
+      // Gefälle des Fehlers: ∇ = ∓2·Mo·u/n, davon nur der Teil senkrecht zu u (entlang der Kugel)
+      let g = scale(Mo.map(row => dot(row, u)), state.target === "line" ? -2 : 2);
       g = sub(g, scale(u, dot(g, u)));
       const gl = len(g);
       let d = u;
       let turn = 0;
-      if (gl > 1e-9 && T > 1e-12) {
+      if (gl > 1e-9) {
         d = scale(g, -1 / gl);
         let bestT = 0;
         let bestF = before;
         for (let t = 0.5 * DEG; t <= 90 * DEG; t += 0.5 * DEG) {
-          const f = keyError(geo(u, d, t));
-          if (f < bestF) { bestF = f; bestT = t; }
+          const ft = keyError(geo(u, d, t), Mo);
+          if (ft < bestF) { bestF = ft; bestT = t; }
         }
         turn = 0.7 * bestT;
       }
-      stepAnim = { u, d, turn, start };
+      rot = { u, d, turn };
+      v1 = paramsFromKey(geo(u, d, turn), v);
     }
-    const mseBefore = mseOf(before);
-    if (!history.length || Math.abs(history[history.length - 1] - mseBefore) > 1e-9) history.push(mseBefore);
+    // Verschiebung des Ursprungs: nur in den weggelassenen Richtungen der neuen Basis
+    const { m } = data();
+    const shift = frameFrom(v1).slice(keep()).reduce((acc, b) => add(acc, scale(b, 0.7 * dot(b, sub(m, o)))), new Array(state.dim).fill(0));
+    stepAnim = { ...rot, oFrom: o.slice(), oTo: add(o, shift), start };
+    if (!history.length || Math.abs(history[history.length - 1] - before) > 1e-9) history.push(before);
     stepCount += 1;
   }
 
@@ -470,9 +496,7 @@
   }
 
   const pct = v => `${K.fmt(v * 100, 1)} %`;
-  // MSE: mittlerer quadratischer Abstand der Punkte zur Geraden bzw. Ebene = Fehleranteil · Σ|x − m|² / n
-  const mse = (fraction, cur) => (cur.P.length ? (fraction * cur.T) / cur.P.length : 0);
-  const mseText = (fraction, cur) => K.fmt(mse(fraction, cur), 3);
+
   function syncText() {
     const cur = current();
     const n = cur.P.length;
@@ -487,7 +511,7 @@
       } else if (i === 3) {
         box.hidden = false;
         box.querySelector("span").textContent = "Fehler";
-        el.textContent = n >= 2 ? mseText(cur.frac, cur) : "–";
+        el.textContent = n >= 2 ? K.fmt(cur.err, 3) : "–";
       } else {
         box.hidden = true;
       }
@@ -512,7 +536,7 @@
     ctx.clearRect(0, 0, r.width, r.height);
     if (cur.P.length < 2) return;
     const c = K.palette();
-    const now = mse(cur.frac, cur);
+    const now = cur.err;
     const vals = history.length ? history.slice() : [now];
     const xs = vals.map((_, i) => i);
     if (stepAnim && Math.abs(now - vals[vals.length - 1]) > 1e-7) {
@@ -616,41 +640,22 @@
     ctx.restore();
   }
 
-  // Ursprung von Achsen und Gitter: der Schwerpunkt. Verschiebt er sich, gleitet der Ursprung in AXIS_MS hin.
-  const AXIS_MS = 600;
-  let axis = null;   // { from, to, start }
-  function axisNow(now = performance.now()) {
-    const m = data().m;
-    if (!axis || axis.to.length !== m.length) axis = { from: m.slice(), to: m.slice(), start: 0 };
-    const t = K.ease(K.clamp((now - axis.start) / AXIS_MS, 0, 1));
-    return axis.from.map((a, i) => a + (axis.to[i] - a) * t);
-  }
-  // neues Ziel, wenn sich der Schwerpunkt bewegt hat; true, solange der Ursprung noch gleitet
-  function updateAxis(now) {
-    const m = data().m;
-    const at = axisNow(now);
-    if (axis.to.some((a, i) => Math.abs(a - m[i]) > 1e-9)) axis = { from: at, to: m.slice(), start: now };
-    return now - axis.start < AXIS_MS;
-  }
-  const snapAxis = () => { axis = null; };   // neue Wolke: Ursprung gleich im Schwerpunkt
-  // 2D: fester Bildausschnitt (−5…5), die Punkte bleiben am Bildschirm stehen.
-  // Achsen, Gitter und Zahlen beziehen sich auf den Ursprung a (Zahlen = Abstand zum Schwerpunkt).
+  // 2D: fester Bildausschnitt (−5…5) mit festen Achsen; die Basis bewegt sich unabhängig davon
   function view2D(box) {
-    const a = axisNow();
-    const v = K.view(box, [-VIEW2 - a[0], VIEW2 - a[0]], [-VIEW2 - a[1], VIEW2 - a[1]], { equal: true });
-    return { v, at: q => [v.X(q[0] - a[0]), v.Y(q[1] - a[1])], from: (x, y) => [v.fromX(x) + a[0], v.fromY(y) + a[1]] };
+    const v = K.view(box, [-VIEW2, VIEW2], [-VIEW2, VIEW2], { equal: true });
+    return { v, at: q => [v.X(q[0]), v.Y(q[1])], from: (x, y) => [v.fromX(x), v.fromY(y)] };
   }
 
   function drawMain2D(box, c, cur) {
     const k = S.k();
     const ctx = S.ctx;
     const { v, at } = view2D(box);
-    K.grid(S, v, c, { xStep: 1, yStep: 1 });   // Achsen und Gitter durch den Schwerpunkt
+    K.grid(S, v, c, { xStep: 1, yStep: 1 });
     const { m, B, C, P } = cur;
     const far = 20;
     ctx.save();
     K.clip(ctx, box);
-    // Beide Hauptrichtungen als gestrichelte Geraden durch den Schwerpunkt
+    // Beide Hauptrichtungen als gestrichelte Geraden durch den Ursprung der Basis
     [0, 1].forEach(j => K.line(S, at(sub(m, scale(B[j], far))), at(add(m, scale(B[j], far))), colors(c)[j], 2, DASH));
     const mk = marks();
     const order = onTop(indices(P.length), mk);
@@ -712,11 +717,10 @@
     const { m, B, C, P } = cur;
     ctx.save();
     K.clip(ctx, box);
-    // Koordinatenachsen durch den Schwerpunkt
-    const a = axisNow();
+    // Koordinatenachsen durch den Ursprung
     [[[5, 0, 0], "x"], [[0, 5, 0], "y"], [[0, 0, 5], "z"]].forEach(([e, name]) => {
-      K.line(S, P3(sub(a, e)), P3(add(a, e)), c.axis, 1.2, { alpha: 0.45 });
-      const s = P3(add(a, scale(e, 1.08)));
+      K.line(S, P3(scale(e, -1)), P3(e), c.axis, 1.2, { alpha: 0.45 });
+      const s = P3(scale(e, 1.08));
       K.label(S, name, s[0], s[1], c.muted, { size: 13, align: "center" });
     });
     if (state.target === "plane") {
@@ -739,7 +743,7 @@
         K.line(S, corner(t / 3, -1), corner(t / 3, 1), c.teal, 1, { alpha: 0.2 });
       }
     }
-    // Alle drei Hauptrichtungen als gestrichelte Geraden durch den Schwerpunkt
+    // Alle drei Hauptrichtungen als gestrichelte Geraden durch den Ursprung der Basis
     [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
     // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
     const screen = P.map(p => P3(p));
@@ -785,7 +789,8 @@
     // fester Massstab pro Wolke: grösster Abstand zum Schwerpunkt. Er ändert sich nicht, wenn sich die Basis dreht,
     // die Streifen zoomen beim Training also nicht mit.
     let R = 2;
-    cur.P.forEach(q => { R = Math.max(R, len(sub(q, cur.m)) * 1.05); });
+    cur.P.forEach(q => { R = Math.max(R, len(sub(q, cur.mean)) * 1.05); });
+    cur.C.forEach(row => row.forEach(x => { R = Math.max(R, Math.abs(x) * 1.05); }));
     return strips.map(box => ({ R, mid: box.y + box.h / 2, v: K.view({ x: box.x + labelW, y: box.y, w: box.w - labelW - 14, h: box.h }, [-R, R], [-1, 1]) }));
   }
   // Punkt im Raum → Bildschirm im Hauptbild
@@ -889,7 +894,8 @@
       const e = K.ease(t);
       if (stepAnim.u) setParams(paramsFromKey(geo(stepAnim.u, stepAnim.d, stepAnim.turn * e), params()));
       else setParams(stepAnim.from.map((a, i) => a + (stepAnim.to[i] - a) * e));
-      if (t >= 1) { stepAnim = null; recordHistory(mseOf(errorAt(params()))); persist(); }
+      setOrigin(stepAnim.oFrom.map((a, i) => a + (stepAnim.oTo[i] - a) * e));
+      if (t >= 1) { stepAnim = null; recordHistory(errorAt(params())); persist(); }
       syncAngleSliders();
       syncText();
       dirty = true;
@@ -907,7 +913,6 @@
         startTimer();
       }
     }
-    if (updateAxis(now)) dirty = true;
     const fit = S.fit();
     if (!fit) return;
     if (fit === "changed") { dirty = true; drawSpark(current()); }
@@ -1047,9 +1052,8 @@
   // ---------- Knöpfe ----------
   function newCloud() {
     // neue Wolke ohne Ausreisser, Streifen wieder leer
-    if (state.dim === 2) { state.points2 = cloud2(state.count); state.oc2 = null; }
-    else { state.points3 = cloud3(state.count); state.oc3 = null; }
-    snapAxis();
+    if (state.dim === 2) { state.points2 = cloud2(state.count); state.oc2 = null; state.o2 = meanOf(state.points2, 2); }
+    else { state.points3 = cloud3(state.count); state.oc3 = null; state.o3 = meanOf(state.points3, 3); }
     shown[state.dim] = 0;
     picked = -1;
     resetSearch();
@@ -1065,7 +1069,6 @@
     resetSearch();
     hover = -1;
     picked = -1;
-    snapAxis();
     buildAngleSliders();
     changed();
   }));
@@ -1186,6 +1189,7 @@
   els.clear.addEventListener("click", () => {
     state.points2 = [];
     state.oc2 = null;
+    state.o2 = [0, 0];
     shown[2] = 0;
     picked = -1;
     resetSearch();
@@ -1208,7 +1212,6 @@
     setTrain(false);
     stopIntro();
     Object.assign(state, defaults());
-    snapAxis();
     shown[2] = 0;
     shown[3] = 0;
     picked = -1;
