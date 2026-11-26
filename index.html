@@ -1435,13 +1435,58 @@
       box-shadow: 0 0 0 3px var(--accent-soft);
     }
 
-    /* Fourier: Zerlegen ist gesperrt, sobald alle Komponenten gezeigt sind */
+    /* Fourier: keine Seitenleiste, Knöpfe und Legende in der Kopfzeile */
+    #linlab-app .fourier-board { grid-template-columns: minmax(0, 1fr); }
+    #linlab-app .fourier-head { flex-wrap: wrap; row-gap: 8px; }
+    #linlab-app .fourier-ctrl { display: flex; gap: 6px; margin-left: 8px; }
+    #linlab-app .fourier-ctrl button { min-height: 32px; padding: 5px 12px; font-size: 13px; }
     #linlab-app #fourier-split:disabled { opacity: 0.45; cursor: default; }
-    /* Fourier: schmalere Seitenleiste, damit die Kurven breit werden (nur zwei Knöpfe) */
-    @media (min-width: 1061px) {
-      #linlab-app [data-application-panel="fourier"] { grid-template-columns: minmax(420px, 1fr) minmax(220px, 250px); }
+    #linlab-app .fourier-head .app-reset { order: 3; }
+    /* Legende immer in einer eigenen Zeile unter dem Titel, damit nichts springt */
+    #linlab-app .fourier-legend { order: 4; flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; min-height: 32px; }
+    #linlab-app .fourier-legend .fourier-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 1px;
+      height: 32px;
+      padding: 0 3px 0 4px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: #fff;
+      transition: border-color 0.15s;
     }
-    #linlab-app .fourier-btns { grid-template-columns: 1fr; }
+    #linlab-app .fourier-legend .fourier-chip.is-hot { border-color: var(--c); }
+    #linlab-app .fourier-legend .fourier-chip button {
+      display: grid;
+      place-items: center;
+      min-width: 0;
+      min-height: 0;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      border-radius: 12px;
+      background: transparent;
+      color: var(--ink);
+      font: 700 15px/1 Inter, system-ui, sans-serif;
+      cursor: pointer;
+    }
+    #linlab-app .fourier-legend .fourier-chip button:hover:not(:disabled) { background: rgba(21, 32, 43, 0.07); }
+    #linlab-app .fourier-legend .fourier-chip button:disabled { opacity: 0.25; cursor: default; }
+    #linlab-app .fourier-legend .fourier-chip button.fc-dot::before {
+      content: "";
+      width: 12px;
+      height: 12px;
+      border: 2.5px solid var(--c);
+      border-radius: 50%;
+      background: var(--c);
+      box-sizing: border-box;
+    }
+    #linlab-app .fourier-legend .fourier-chip.is-off button.fc-dot::before { background: transparent; }
+    #linlab-app .fourier-legend .fourier-chip.is-off .fc-f { color: var(--muted); }
+    #linlab-app .fourier-legend .fc-f { min-width: 40px; color: var(--ink); font: 650 13px ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; }
+    #linlab-app .fourier-legend .fourier-chip button.fc-play { color: var(--c); font-size: 11px; }
+    #linlab-app .fourier-legend .fourier-chip button.fc-play[aria-pressed="true"] { background: var(--c); color: #fff; }
 
     /* Basiswechsel: Vektor v gross */
     #linlab-app .basis-vbig { display: flex; align-items: center; justify-content: center; gap: 4px; overflow-x: auto; color: var(--ink); }
@@ -1836,26 +1881,22 @@
           </section>
         </aside>
       </div>
-      <div class="apps-board lk-panel" data-application-panel="fourier" hidden>
-        <header class="app-head">
+      <div class="apps-board lk-panel fourier-board" data-application-panel="fourier" hidden>
+        <header class="app-head fourier-head">
           <h2>Basiswechsel – Fourier</h2>
+          <div class="fourier-ctrl">
+            <button class="primary-btn" id="fourier-split" type="button">Zerlegen</button>
+            <button class="quiet-btn" id="fourier-random" type="button">Neue Schwingung</button>
+            <button class="quiet-btn" id="fourier-play" type="button" aria-pressed="false" aria-label="Ton des Signals">▶ Ton</button>
+          </div>
+          <div class="fourier-legend" id="fourier-legend" aria-label="Komponenten"></div>
           <button class="app-reset" id="fourier-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
         </header>
-        <section class="lk-visual" aria-label="Eine Schwingung, ihre fünf Sinus-Komponenten und ihr Spektrum">
+        <section class="lk-visual" aria-label="Signal, seine fünf Sinus-Komponenten und sein Spektrum">
           <div class="lk-canvas-wrap">
-            <canvas id="fourier-canvas" aria-label="Oben die Gesamtschwingung, darunter fünf Sinus-Schwingungen in Farbe, rechts das Spektrum mit einem Balken pro Frequenz in derselben Farbe. Balken ziehen ändert die Amplitude, Kurven seitlich ziehen die Phase."></canvas>
+            <canvas id="fourier-canvas" aria-label="Links das Signal über drei Perioden, in der Mitte die Sinus-Komponenten untereinander, rechts das Spektrum mit einer Spitze pro Frequenz in derselben Farbe, verbunden durch gestrichelte Linien. Spitzen ziehen ändert die Amplitude, Klick auf eine Welle nimmt sie aus der Summe."></canvas>
           </div>
         </section>
-
-        <aside class="application-side">
-          <section class="application-control-section">
-            <h3>Schwingung</h3>
-            <div class="lk-buttons fourier-btns">
-              <button class="primary-btn" id="fourier-split" type="button">Zerlegen</button>
-              <button class="quiet-btn" id="fourier-random" type="button">Neue Schwingung</button>
-            </div>
-          </section>
-        </aside>
       </div>
 
       <div class="apps-board lk-panel" data-application-panel="coriolis" hidden>
@@ -2000,7 +2041,7 @@
   <script src="./vendor/three/three.global.js"></script>
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
-  <script src="./fourier.js?v=2026-11-26-2"></script>
+  <script src="./fourier.js?v=2026-11-26-5"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
   <script src="./coriolis.js?v=2026-11-26-10"></script>
   <script>
