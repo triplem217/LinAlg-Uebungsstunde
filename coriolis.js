@@ -59,7 +59,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false },
-    globe: { scale: 3600, axis: true, basis: true, grid: true, sun: true }
+    globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
   const state = defaults();
   (() => {
@@ -72,7 +72,7 @@
     state.page = K.oneOf(s.page, ["globe", "example"], state.page);
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
-      ["axis", "basis", "grid", "sun"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
+      ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
     }
   })();
   const persist = () => {
@@ -282,9 +282,9 @@
   const gCam = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
   const gStars = makeStars(2600, true);
   gScene.add(gStars);
-  // Licht: mit Sonne kommt es aus ihrer Richtung (Tag- und Nachtseite), ohne Sonne gleichmässig wie früher
-  const ambient = new THREE.AmbientLight(0xffffff, 1.1);
-  const sunLight = new THREE.DirectionalLight(0xffffff, 2.2);
+  // Licht aus der Richtung der Sonne: Tag- und Nachtseite
+  const ambient = new THREE.AmbientLight(0xffffff, 0.32);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2.8);
   gScene.add(ambient, sunLight);
 
   // Sonne und Erdstellung für den jetzigen Moment (vereinfachte Formeln, auf Bruchteile eines Grads genau).
@@ -345,7 +345,7 @@
   tiltGroup.add(spin);
   spin.add(new THREE.Mesh(
     new THREE.SphereGeometry(1, 72, 48),
-    new THREE.MeshLambertMaterial({ color: 0x2e6f86, transparent: true, opacity: 0.55, depthWrite: false })
+    new THREE.MeshLambertMaterial({ color: 0x2e6f86, transparent: true, opacity: 0.78, depthWrite: false })
   ));
   // Gradnetz alle 30°, Äquator und Nullmeridian kräftiger
   const globeGrid = new THREE.Group();
@@ -562,12 +562,7 @@
     tiltRef.visible = state.globe.axis;
     globeBasis.visible = state.globe.basis;
     globeGrid.visible = state.globe.grid;
-    sunGroup.visible = state.globe.sun;
-    ambient.intensity = state.globe.sun ? 0.32 : 1.1;
-    sunLight.intensity = state.globe.sun ? 2.8 : 2.2;
-    if (!state.globe.sun) sunLight.position.set(4, 3, 5);
-    else placeSun();
-    if (!state.globe.sun || state.page !== "globe") hideTip();
+    if (state.page !== "globe") hideTip();
     projM.visible = !cockpit;
     if (fullPath) fullPath.visible = !cockpit;      // im Geschoss: keine Bahnkurve, nur die Kreise am Boden
     if (targetLine) targetLine.visible = !cockpit;
@@ -958,7 +953,7 @@
   function hideTip() { tip.hidden = true; }
   const tipV = new THREE.Vector3();
   W.addEventListener("pointermove", e => {
-    if (ptrs.size || state.page !== "globe" || !state.globe.sun || e.pointerType === "touch") { hideTip(); return; }
+    if (ptrs.size || state.page !== "globe" || e.pointerType === "touch") { hideTip(); return; }
     tipV.copy(sunGroup.position).project(gCam);
     const r = W.getBoundingClientRect();
     const sx = ((tipV.x + 1) / 2) * r.width;
