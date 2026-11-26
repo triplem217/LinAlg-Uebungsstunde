@@ -56,7 +56,7 @@
   const fmtK = k => Math.round(k).toLocaleString("de-CH");
 
   // ---------- Zustand ----------
-  // Beim Öffnen sind nur Sternenhimmel und Geschosskompass an; die Anzeigen werden darum nicht gespeichert.
+  // Beim Öffnen sind nur Sternenhimmel und Flugzeugkompass an; die Anzeigen werden darum nicht gespeichert.
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
@@ -735,7 +735,7 @@
   // Was sichtbar ist, hängt von den Schaltern und von der Ansicht ab.
   function applyVis() {
     const cockpit = cockpitShown();
-    iS.visible = state.vis.compass;                  // Geschosskompass (raumfest)
+    iS.visible = state.vis.compass;                  // Flugzeugkompass (raumfest)
     if (earthCompass) earthCompass.visible = state.vis.earthCompass;
     if (launchPad) launchPad.visible = !cockpit;      // im Geschoss sässe man direkt über der Abschussplatte
     stars.visible = state.vis.stars;
