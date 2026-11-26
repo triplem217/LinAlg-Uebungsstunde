@@ -1069,7 +1069,15 @@
     changed();
   }));
   // «Schritt»: vor dem ersten Schritt zuerst die Einführung zum Durchklicken; währenddessen heisst er «Weiter ›»
+  // Schritt und Train schalten das Koordinatensystem ein (sonst projiziert man auf eine unsichtbare Gerade)
+  function showFrameOn() {
+    if (showFrame) return;
+    showFrame = true;
+    els.frame.checked = true;
+    dirty = true;
+  }
   els.step.addEventListener("click", () => {
+    showFrameOn();
     if (intro) { advanceIntro(); return; }
     if (pts().length < 2) return;
     if (shownNow() < state.dim) { startIntro(); return; }
@@ -1163,6 +1171,7 @@
   }
   els.train.addEventListener("click", () => {
     const running = Boolean(trainTimer || reveal);
+    if (!running) showFrameOn();
     stopIntro();
     setTrain(!running);
   });
