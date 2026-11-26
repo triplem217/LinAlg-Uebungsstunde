@@ -1491,6 +1491,19 @@
       font-size: 12px;
       pointer-events: none;
     }
+    #linlab-app .cor-tip {
+      position: absolute;
+      padding: 4px 9px;
+      border-radius: 8px;
+      background: rgba(8, 16, 28, 0.85);
+      color: #ffe9a8;
+      font-size: 13px;
+      font-weight: 600;
+      pointer-events: none;
+      transform: translate(-50%, calc(-100% - 14px));
+      white-space: nowrap;
+    }
+    #linlab-app .cor-tip[hidden] { display: none; }
     #linlab-app .cor-mm { position: absolute; right: 10px; bottom: 10px; width: 112px; height: 112px; border-radius: 10px; pointer-events: none; }
     #linlab-app .cor-page { display: grid; gap: 12px; align-content: start; }
     #linlab-app .cor-side .cor-rate div { min-height: 18px; }
@@ -1940,6 +1953,7 @@
               <label class="checkbox-line" for="cor-g-basis">Basis e₁, e₂, e₃<input id="cor-g-basis" data-cor-g="basis" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-g-axis">Erdachse<input id="cor-g-axis" data-cor-g="axis" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-g-grid">Gradnetz<input id="cor-g-grid" data-cor-g="grid" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-g-sun">Sonne<input id="cor-g-sun" data-cor-g="sun" type="checkbox" checked></label>
             </div>
           </section>
           </div>
@@ -2037,7 +2051,7 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-26-2"></script>
+  <script src="./coriolis.js?v=2026-11-26-3"></script>
   <script>
   (() => {
     "use strict";

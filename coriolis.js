@@ -59,7 +59,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false },
-    globe: { scale: 3600, axis: true, basis: true, grid: true }
+    globe: { scale: 3600, axis: true, basis: true, grid: true, sun: true }
   });
   const state = defaults();
   (() => {
@@ -72,7 +72,7 @@
     state.page = K.oneOf(s.page, ["globe", "example"], state.page);
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
-      ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
+      ["axis", "basis", "grid", "sun"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
     }
   })();
   const persist = () => {
@@ -282,10 +282,62 @@
   const gCam = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
   const gStars = makeStars(2600, true);
   gScene.add(gStars);
-  gScene.add(new THREE.AmbientLight(0xffffff, 1.1));
-  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-  sun.position.set(4, 3, 5);
-  gScene.add(sun);
+  // Licht: mit Sonne kommt es aus ihrer Richtung (Tag- und Nachtseite), ohne Sonne gleichmässig wie früher
+  const ambient = new THREE.AmbientLight(0xffffff, 1.1);
+  const sunLight = new THREE.DirectionalLight(0xffffff, 2.2);
+  gScene.add(ambient, sunLight);
+
+  // Sonne und Erdstellung für den jetzigen Moment (vereinfachte Formeln, auf Bruchteile eines Grads genau).
+  // Szene: y zeigt zum Nordpol der Ekliptik, die Erdachse ist Richtung +x geneigt.
+  // Damit liegt die Sonne zur Sommersonnenwende (ekliptikale Länge 90°) bei +x, der Frühlingspunkt (0°) bei +z.
+  function skyNow() {
+    const d = Date.now() / 86400000 + 2440587.5 - 2451545.0;          // Tage seit J2000.0
+    const deg = Math.PI / 180;
+    const g = (357.528 + 0.9856003 * d) * deg;                       // mittlere Anomalie der Sonne
+    const lambda = (280.460 + 0.9856474 * d + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * deg;
+    const gmst = (((280.46061837 + 360.98564736629 * d) % 360) + 360) % 360 * deg;   // Sternzeit Greenwich
+    return {
+      sunDir: new THREE.Vector3(Math.sin(lambda), 0, Math.cos(lambda)),
+      // Nullmeridian steht um die Sternzeit östlich vom Frühlingspunkt
+      spin: (((gmst - Math.PI / 2) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI),
+      lambda
+    };
+  }
+  const AU = 23455;                // Abstand zur Sonne in Erdradien
+  const SUN_R = 109;               // Sonnenradius in Erdradien: von der Erde aus 0.53° gross
+  const sunGroup = new THREE.Group();
+  sunGroup.add(new THREE.Mesh(new THREE.SphereGeometry(SUN_R, 32, 16), new THREE.MeshBasicMaterial({ color: 0xfff4c8 })));
+  // leichter Schein, damit man das kleine Scheibchen am Beamer findet
+  const glow = (() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const x = c.getContext("2d");
+    const grad = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, "rgba(255,236,170,0.85)");
+    grad.addColorStop(0.18, "rgba(255,214,120,0.45)");
+    grad.addColorStop(1, "rgba(255,200,90,0)");
+    x.fillStyle = grad;
+    x.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sp.scale.set(SUN_R * 9, SUN_R * 9, 1);
+    return sp;
+  })();
+  sunGroup.add(glow);
+  gScene.add(sunGroup);
+  let sky = skyNow();
+  function placeSun() {
+    sunGroup.position.copy(sky.sunDir).multiplyScalar(AU);
+    sunLight.position.copy(sky.sunDir).multiplyScalar(10);
+  }
+  placeSun();
+  // Kamera beim Start: Erde etwa zu drei Vierteln beleuchtet, Neigungswinkel möglichst von vorne sichtbar
+  function startYaw() {
+    const a = sky.lambda + 0.95;
+    const b = sky.lambda - 0.95;
+    return Math.abs(Math.cos(a)) >= Math.abs(Math.cos(b)) ? a : b;
+  }
   const tiltGroup = new THREE.Group();     // raumfest: trägt die geneigte Achse
   tiltGroup.rotation.z = -TILT;
   gScene.add(tiltGroup);
@@ -354,9 +406,9 @@
   tiltLabel.position.set(Math.sin(TILT / 2) * 1.85, Math.cos(TILT / 2) * 1.85, 0);
   tiltRef.add(tiltLabel);
   gScene.add(tiltRef);
-  let spinAngle = 0;
+  let spinAngle = sky.spin;
   let gPlaying = true;
-  let gYaw = 0.55;
+  let gYaw = startYaw();
   let gPitch = 0.28;
   let gDist = 6.2;
 
@@ -510,6 +562,12 @@
     tiltRef.visible = state.globe.axis;
     globeBasis.visible = state.globe.basis;
     globeGrid.visible = state.globe.grid;
+    sunGroup.visible = state.globe.sun;
+    ambient.intensity = state.globe.sun ? 0.32 : 1.1;
+    sunLight.intensity = state.globe.sun ? 2.8 : 2.2;
+    if (!state.globe.sun) sunLight.position.set(4, 3, 5);
+    else placeSun();
+    if (!state.globe.sun || state.page !== "globe") hideTip();
     projM.visible = !cockpit;
     if (fullPath) fullPath.visible = !cockpit;      // im Geschoss: keine Bahnkurve, nur die Kreise am Boden
     if (targetLine) targetLine.visible = !cockpit;
@@ -840,6 +898,7 @@
   const clampD = d => Math.min(600, Math.max(3, d));
   W.addEventListener("pointerdown", e => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    hideTip();
     W.setPointerCapture(e.pointerId);
     els.hint.hidden = true;
     ptrs.set(e.pointerId, [e.clientX, e.clientY]);
@@ -877,6 +936,28 @@
     }
   });
   const up = e => { ptrs.delete(e.pointerId); pinch0 = 0; };
+  // Fährt die Maus über die Sonne, erscheint ihr Name
+  const tip = document.createElement("div");
+  tip.className = "cor-tip";
+  tip.textContent = "Sonne";
+  tip.hidden = true;
+  W.appendChild(tip);
+  function hideTip() { tip.hidden = true; }
+  const tipV = new THREE.Vector3();
+  W.addEventListener("pointermove", e => {
+    if (ptrs.size || state.page !== "globe" || !state.globe.sun || e.pointerType === "touch") { hideTip(); return; }
+    tipV.copy(sunGroup.position).project(gCam);
+    const r = W.getBoundingClientRect();
+    const sx = ((tipV.x + 1) / 2) * r.width;
+    const sy = ((1 - tipV.y) / 2) * r.height;
+    const near = tipV.z < 1 && Math.hypot(e.clientX - r.left - sx, e.clientY - r.top - sy) < 22;
+    tip.hidden = !near;
+    if (near) {
+      tip.style.left = `${sx}px`;
+      tip.style.top = `${sy}px`;
+    }
+  });
+  W.addEventListener("pointerleave", hideTip);
   W.addEventListener("pointerup", up);
   W.addEventListener("pointercancel", up);
   W.addEventListener("lostpointercapture", up);
@@ -950,8 +1031,10 @@
     const page = state.page;
     Object.assign(state, defaults());
     state.page = page;
-    spinAngle = 0;
-    gYaw = 0.55;
+    sky = skyNow();
+    placeSun();
+    spinAngle = sky.spin;
+    gYaw = startYaw();
     gPitch = 0.28;
     gDist = 6.2;
     setGPlay(true);
