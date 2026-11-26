@@ -7,6 +7,7 @@
   // Fehler = Summe der Quadrate in den weggelassenen Richtungen
   //   2D: b₂ · 3D Gerade: b₂ und b₃ · 3D Ebene: b₃.
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
+  // «Ausreisser» setzt einen zusätzlichen Punkt dorthin, wo er die Hauptrichtung am stärksten verdreht.
 
   const K = window.LinlabKit;
   const root = document.getElementById("linlab-app");
@@ -83,11 +84,11 @@
   const state = { shape: "random" };
   const defaults = () => ({
     dim: 2, target: "line", count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
-    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40)
+    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40), out2: null, out3: null
   });
   Object.assign(state, defaults());
-  const validPts = (list, d) => Array.isArray(list) && list.length <= MAX_POINTS
-    && list.every(p => Array.isArray(p) && p.length === d && p.every(Number.isFinite) && p.every(v => Math.abs(v) < 50));
+  const validPt = (p, d) => Array.isArray(p) && p.length === d && p.every(Number.isFinite) && p.every(v => Math.abs(v) < 50);
+  const validPts = (list, d) => Array.isArray(list) && list.length <= MAX_POINTS && list.every(p => validPt(p, d));
   (() => {
     const s = saved.load();
     if (!s) return;
@@ -104,11 +105,17 @@
     state.pitch = K.num(s.pitch, -0.2, 1.4, state.pitch);
     if (validPts(s.points2, 2)) state.points2 = s.points2;
     if (validPts(s.points3, 3)) state.points3 = s.points3;
+    if (validPt(s.out2, 2)) state.out2 = s.out2;
+    if (validPt(s.out3, 3)) state.out3 = s.out3;
   })();
   const persist = () => saved.save(state);
 
   // ---------- Rechnen ----------
-  const pts = () => (state.dim === 2 ? state.points2 : state.points3);
+  // Alle Punkte der Wolke; ein allfälliger Ausreisser steht am Schluss
+  const own = () => (state.dim === 2 ? state.points2 : state.points3);
+  const outlier = () => (state.dim === 2 ? state.out2 : state.out3);
+  const pts = () => (outlier() ? [...own(), outlier()] : own());
+  const outIndex = () => (outlier() ? own().length : -1);
   const keep = () => (state.dim === 2 || state.target === "line" ? 1 : 2);
   const params = () => (state.dim === 2 ? [state.theta * DEG] : [state.alpha * DEG, state.beta * DEG]);
   function frameFrom(v) {
@@ -146,10 +153,11 @@
     return M;
   }
   const quad = (M, b) => dot(b, M.map(row => dot(row, b)));
-  // Eigenwerte einer symmetrischen 2×2- oder 3×3-Matrix (Jacobi), absteigend
-  function eigenvalues(M) {
+  // Eigenwerte und Eigenvektoren einer symmetrischen 2×2- oder 3×3-Matrix (Jacobi), absteigend
+  function eigen(M) {
     const n = M.length;
     const A = M.map(r => r.slice());
+    const V = M.map((r, i) => r.map((_, j) => (i === j ? 1 : 0)));
     for (let sweep = 0; sweep < 60; sweep += 1) {
       let off = 0;
       for (let i = 0; i < n; i += 1) for (let j = i + 1; j < n; j += 1) off += A[i][j] ** 2;
@@ -166,6 +174,10 @@
             const akq = A[k][q];
             A[k][p] = c * akp - s * akq;
             A[k][q] = s * akp + c * akq;
+            const vkp = V[k][p];
+            const vkq = V[k][q];
+            V[k][p] = c * vkp - s * vkq;
+            V[k][q] = s * vkp + c * vkq;
           }
           for (let k = 0; k < n; k += 1) {
             const apk = A[p][k];
@@ -176,7 +188,7 @@
         }
       }
     }
-    return A.map((r, i) => r[i]).sort((a, b) => b - a);
+    return A.map((r, i) => ({ value: r[i], vector: V.map(row => row[i]) })).sort((a, b) => b.value - a.value);
   }
 
   let cache = null;
@@ -187,9 +199,7 @@
     const m = meanOf(P, d);
     const M = scatter(P, m);
     const T = M.reduce((s, r, i) => s + r[i], 0);
-    const ev = eigenvalues(M);
-    const minError = ev.slice(keep()).reduce((a, b) => a + b, 0);
-    cache = { P, m, M, T, minError };
+    cache = { P, m, M, T };
     return cache;
   }
   const invalidate = () => { cache = null; };
@@ -200,18 +210,66 @@
     return B.slice(keep()).reduce((s, b) => s + quad(M, b), 0) / T;
   }
   function current() {
-    const { P, m, M, T, minError } = data();
+    const { P, m, M, T } = data();
     const B = frameFrom(params());
     const C = P.map(p => B.map(b => dot(b, sub(p, m))));
     const shares = B.map(b => (T > 1e-12 ? quad(M, b) / T : 0));
     const frac = shares.slice(keep()).reduce((a, b) => a + b, 0);
-    return { P, m, B, C, shares, frac, minFrac: T > 1e-12 ? minError / T : 0, T };
+    return { P, m, B, C, shares, frac, T };
+  }
+
+  // ---------- Ausreisser ----------
+  // Unter vielen möglichen Orten weit weg vom Schwerpunkt wird der gewählt, der die beste Gerade
+  // (bzw. die Normale der besten Ebene) am stärksten verdreht.
+  function placeOutlier() {
+    const P = own();
+    const d = state.dim;
+    if (P.length < 2) return d === 2 ? [3.6, -3.2] : [3.5, -3.5, 2.5];
+    const m = meanOf(P, d);
+    const M = scatter(P, m);
+    const w = P.length / (P.length + 1);            // neuer Punkt x: Streumatrix + n/(n+1) (x − m)(x − m)ᵀ
+    const pick = d === 3 && state.target === "plane" ? 2 : 0;
+    const ref = eigen(M)[pick].vector;
+    const candidates = [];
+    if (d === 2) {
+      for (let x = -4.5; x <= 4.5; x += 0.5) for (let y = -4.5; y <= 4.5; y += 0.5) candidates.push([x, y]);
+    } else {
+      const N = 400;
+      for (let i = 0; i < N; i += 1) {
+        const z = 1 - (2 * (i + 0.5)) / N;
+        const r = Math.sqrt(1 - z * z);
+        const phi = i * Math.PI * (3 - Math.sqrt(5));
+        candidates.push(add(m, [5 * r * Math.cos(phi), 5 * r * Math.sin(phi), 5 * z]).map(v => K.clamp(v, -6, 6)));
+      }
+    }
+    let best = candidates[0];
+    let bestTurn = -1;
+    candidates.forEach(x => {
+      const q = sub(x, m);
+      if (len(q) < 2.5) return;
+      const M2 = M.map((row, i) => row.map((v, j) => v + w * q[i] * q[j]));
+      const turn = 1 - Math.abs(dot(eigen(M2)[pick].vector, ref));
+      if (turn > bestTurn + 1e-9) { bestTurn = turn; best = x; }
+    });
+    return best.map(round2);
   }
 
   // ---------- Schritt der Suche ----------
   let stepAnim = null;
   let stepCount = 0;
   let lastStep = null;
+  // MSE-Verlauf: Fehleranteil vor dem ersten und nach jedem weiteren Schritt
+  let history = [];
+  function resetSearch() {
+    stepAnim = null;
+    stepCount = 0;
+    lastStep = null;
+    history = [];
+  }
+  function recordHistory(f) {
+    history.push(f);
+    if (history.length > 2000) history.shift();
+  }
   // Ein Schritt: Richtung des steilsten Abstiegs bestimmen, entlang dieser Richtung das Minimum suchen
   // und davon 70 % gehen. So bleiben mehrere sichtbare Schritte, und die Suche kommt sicher ans Ziel.
   const clampParams = v => (state.dim === 3 ? [v[0], K.clamp(v[1], -Math.PI / 2, Math.PI / 2)] : v);
@@ -240,8 +298,9 @@
       to = clampParams(add(v, scale(dir, 0.7 * bestT)));
     }
     const after = errorAt(to);
+    if (!history.length) history.push(before);
     stepCount += 1;
-    lastStep = { before, after, small: len(sub(to, v)) < 0.2 * DEG };
+    lastStep = { before, after };
     stepAnim = { from: v, to, start: performance.now() };
   }
 
@@ -259,6 +318,8 @@
     random: root.querySelector("#pca-random"),
     shape: [...root.querySelectorAll("[data-pca-shape]")],
     clear: root.querySelector("#pca-clear"),
+    outlier: root.querySelector("#pca-outlier"),
+    spark: root.querySelector("#pca-spark"),
     errors: root.querySelector("#pca-errors"),
     metrics: [1, 2, 3, 4].map(i => root.querySelector(`#pca-m${i}`)),
     reset: root.querySelector("#pca-reset")
@@ -274,7 +335,7 @@
       const sl = K.slider({
         label: spec.label, min: spec.min, max: spec.max, step: 0.5, value: state[spec.key],
         format: v => `${K.fmt(v, 1)}°`,
-        onInput: v => { state[spec.key] = v; stepAnim = null; stepCount = 0; lastStep = null; changed(); }
+        onInput: v => { setTrain(false); state[spec.key] = v; resetSearch(); changed(); }
       });
       sl.key = spec.key;
       els.angleHost.appendChild(sl.el);
@@ -300,6 +361,7 @@
       if (btn.dataset.pcaShape === "planar") btn.hidden = state.dim !== 3;
     });
     els.errors.checked = state.errors;
+    els.outlier.setAttribute("aria-pressed", String(Boolean(outlier())));
     countSlider.set(state.count);
     syncAngleSliders();
   }
@@ -313,6 +375,8 @@
     const n = cur.P.length;
     els.status.textContent = n >= 2 ? `MSE ${mseText(cur.frac, cur)}` : "zu wenig Punkte";
     const names = ["b₁", "b₂", "b₃"];
+    // MSE-Feld breiter, damit die Kurve Platz hat
+    els.metrics[0].parentElement.parentElement.style.gridTemplateColumns = `repeat(${state.dim}, minmax(0, 1fr)) minmax(0, ${state.dim === 2 ? 1.5 : 1.25}fr)`;
     els.metrics.forEach((el, i) => {
       const box = el.parentElement;
       if (i < state.dim) {
@@ -331,13 +395,54 @@
     if (n < 2) {
       els.score.textContent = "";
     } else if (lastStep) {
-      const atMin = cur.frac - cur.minFrac < 2e-4 || lastStep.small;
-      els.score.textContent = atMin
-        ? `Schritt ${stepCount}: Minimum erreicht (MSE ${mseText(cur.frac, cur)})`
-        : `Schritt ${stepCount}: MSE ${mseText(lastStep.before, cur)} → ${mseText(lastStep.after, cur)}`;
+      els.score.textContent = `Schritt ${stepCount}: MSE ${mseText(lastStep.before, cur)} → ${mseText(lastStep.after, cur)}`;
     } else {
       els.score.textContent = `MSE ${mseText(cur.frac, cur)}`;
     }
+    drawSpark(cur);
+  }
+
+  // Kleine Kurve neben der MSE-Zahl: ein Punkt pro Schritt.
+  // Während ein Schritt läuft, wandert der letzte Punkt mit.
+  function drawSpark(cur) {
+    const el = els.spark;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(r.width * dpr);
+    const ph = Math.round(r.height * dpr);
+    if (el.width !== pw || el.height !== ph) { el.width = pw; el.height = ph; }
+    const ctx = el.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, r.width, r.height);
+    if (cur.P.length < 2) return;
+    const c = K.palette();
+    const vals = history.length ? history.slice() : [cur.frac];
+    const xs = vals.map((_, i) => i);
+    if (stepAnim && Math.abs(cur.frac - vals[vals.length - 1]) > 1e-7) {
+      vals.push(cur.frac);
+      xs.push(xs.length - 1 + K.clamp((performance.now() - stepAnim.start) / STEP_MS, 0, 1));
+    }
+    // Höhe vom kleinsten bis zum grössten Wert, wie bei einer Lernkurve
+    const lo = Math.min(...vals);
+    const hi = Math.max(...vals);
+    const slots = Math.max(vals.length, 10);
+    const pad = 4;
+    const X = i => pad + (i / (slots - 1)) * (r.width - 2 * pad);
+    const Y = f => (hi - lo < 1e-9 ? r.height / 2 : r.height - pad - ((f - lo) / (hi - lo)) * (r.height - 2 * pad));
+    const col = errorColor(c);
+    ctx.strokeStyle = col;
+    ctx.fillStyle = col;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    vals.forEach((f, i) => (i ? ctx.lineTo(X(xs[i]), Y(f)) : ctx.moveTo(X(xs[i]), Y(f))));
+    ctx.stroke();
+    vals.forEach((f, i) => {
+      ctx.beginPath();
+      ctx.arc(X(xs[i]), Y(f), i === vals.length - 1 ? 3.2 : 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    });
   }
 
   function changed() {
@@ -365,6 +470,22 @@
   }
   const colors = c => [c.teal, c.orange, c.gold];
   const errorColor = c => (state.dim === 2 ? c.orange : state.target === "line" ? c.red : c.gold);
+  const DASH = { alpha: 0.6, dash: [10, 7] };
+  // Gewählter Punkt: der unter der Maus oder der, der gerade gezogen wird
+  const selected = () => (drag && (drag.type === "point" || drag.type === "out3") ? drag.idx : hover);
+  // Reihenfolge beim Zeichnen: gewöhnliche Punkte, dann der Ausreisser, zuletzt der gewählte Punkt (liegt obenauf)
+  function onTop(order, sel, out) {
+    const rest = order.filter(i => i !== sel && i !== out);
+    if (out >= 0 && out !== sel) rest.push(out);
+    if (sel >= 0 && order.includes(sel)) rest.push(sel);
+    return rest;
+  }
+  const indices = n => Array.from({ length: n }, (_, i) => i);
+  // Punkt mit weissem Rand, damit er sich von Nachbarn abhebt
+  function ringDot(x, y, color, radius) {
+    K.dot(S, x, y, "#ffffff", radius + 1.6);
+    K.dot(S, x, y, color, radius);
+  }
 
   function drawMain2D(box, c, cur) {
     const k = S.k();
@@ -375,14 +496,26 @@
     const far = 20;
     ctx.save();
     K.clip(ctx, box);
-    K.line(S, [v.X(m[0] - B[0][0] * far), v.Y(m[1] - B[0][1] * far)], [v.X(m[0] + B[0][0] * far), v.Y(m[1] + B[0][1] * far)], c.teal, 2.5, { alpha: 0.4 });
+    // Beide Hauptrichtungen als gestrichelte Geraden durch den Schwerpunkt
+    [0, 1].forEach(j => {
+      K.line(S, [v.X(m[0] - B[j][0] * far), v.Y(m[1] - B[j][1] * far)], [v.X(m[0] + B[j][0] * far), v.Y(m[1] + B[j][1] * far)], colors(c)[j], 2, DASH);
+    });
+    const sel = selected();
+    const out = outIndex();
+    const order = onTop(indices(P.length), sel, out);
     if (state.errors) {
-      P.forEach((p, i) => {
+      order.forEach(i => {
+        const p = P[i];
         const foot = add(m, scale(B[0], C[i][0]));
-        K.line(S, [v.X(p[0]), v.Y(p[1])], [v.X(foot[0]), v.Y(foot[1])], errorColor(c), i === hover ? 3 : 1.8, { alpha: 0.75 });
+        K.line(S, [v.X(p[0]), v.Y(p[1])], [v.X(foot[0]), v.Y(foot[1])], errorColor(c), i === sel ? 3 : 1.8, { alpha: 0.75 });
       });
     }
-    P.forEach((p, i) => K.dot(S, v.X(p[0]), v.Y(p[1]), c.ink, i === hover || (drag && drag.idx === i) ? 6.5 : 4.5));
+    order.forEach(i => {
+      const p = P[i];
+      if (i === out) ringDot(v.X(p[0]), v.Y(p[1]), c.violet, i === sel ? 7.5 : 6.5);
+      else if (i === sel) ringDot(v.X(p[0]), v.Y(p[1]), c.ink, 6.5);
+      else K.dot(S, v.X(p[0]), v.Y(p[1]), c.ink, 4.5);
+    });
     ctx.restore();
     if (P.length) {
       const o = [v.X(m[0]), v.Y(m[1])];
@@ -405,9 +538,10 @@
     return v;
   }
 
+  const projScale = box => Math.min(box.w, box.h) / 12.5;
   function projector(box) {
     const { m } = data();
-    const sc = Math.min(box.w, box.h) / 12.5;
+    const sc = projScale(box);
     const cx = box.x + box.w / 2;
     const cy = box.y + box.h / 2;
     const cyw = Math.cos(state.yaw);
@@ -456,28 +590,38 @@
         K.line(S, corner(-1, t / 3), corner(1, t / 3), c.teal, 1, { alpha: 0.2 });
         K.line(S, corner(t / 3, -1), corner(t / 3, 1), c.teal, 1, { alpha: 0.2 });
       }
-    } else {
-      K.line(S, P3(add(m, scale(B[0], -9))), P3(add(m, scale(B[0], 9))), c.teal, 2.5, { alpha: 0.45 });
     }
-    // Punkte von hinten nach vorne
-    const order = P.map((p, i) => ({ i, s: P3(p) })).sort((a, b) => b.s[2] - a.s[2]);
-    const depths = order.map(o => o.s[2]);
+    // Alle drei Hauptrichtungen als gestrichelte Geraden durch den Schwerpunkt
+    [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
+    // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
+    const screen = P.map(p => P3(p));
+    const sel = selected();
+    const out = outIndex();
+    const order = onTop(indices(P.length).sort((a, b) => screen[b][2] - screen[a][2]), sel, out);
+    const depths = screen.map(s => s[2]);
     const dMin = Math.min(...depths, 0);
     const dMax = Math.max(...depths, 1);
-    order.forEach(({ i, s }) => {
+    order.forEach(i => {
       const p = P[i];
+      const s = screen[i];
       if (state.errors) {
         const keepDirs = keep();
         let foot = m.slice();
         for (let j = 0; j < keepDirs; j += 1) foot = add(foot, scale(B[j], C[i][j]));
         const f = P3(foot);
-        K.line(S, [s[0], s[1]], [f[0], f[1]], errorColor(c), i === hover ? 3 : 1.6, { alpha: 0.7 });
+        K.line(S, [s[0], s[1]], [f[0], f[1]], errorColor(c), i === sel ? 3 : 1.6, { alpha: 0.7 });
       }
-      const near = 1 - (s[2] - dMin) / (dMax - dMin || 1);
-      ctx.save();
-      ctx.globalAlpha = 0.45 + 0.55 * near;
-      K.dot(S, s[0], s[1], c.ink, i === hover ? 6.5 : 3.5 + 1.5 * near);
-      ctx.restore();
+      if (i === out) {
+        ringDot(s[0], s[1], c.violet, i === sel ? 7.5 : 6.5);
+      } else if (i === sel) {
+        ringDot(s[0], s[1], c.ink, 6.5);
+      } else {
+        const near = 1 - (s[2] - dMin) / (dMax - dMin || 1);
+        ctx.save();
+        ctx.globalAlpha = 0.45 + 0.55 * near;
+        K.dot(S, s[0], s[1], c.ink, 3.5 + 1.5 * near);
+        ctx.restore();
+      }
       p.screen = s;
     });
     ctx.restore();
@@ -494,6 +638,8 @@
     const k = S.k();
     const ctx = S.ctx;
     const names = ["b₁", "b₂", "b₃"];
+    const sel = selected();
+    const out = outIndex();
     let R = 2;
     cur.C.forEach(row => row.forEach(x => { R = Math.max(R, Math.abs(x) * 1.05); }));
     strips.forEach((box, j) => {
@@ -512,11 +658,19 @@
         K.line(S, [v.X(t), mid - (t === 0 ? 8 : 4) * k], [v.X(t), mid + (t === 0 ? 8 : 4) * k], c.axis, t === 0 ? 1.6 : 1, { alpha: 0.6 });
       }
       K.label(S, names[j], box.x + 12, mid, colors(c)[j], { size: 18, weight: 800 });
-      cur.C.forEach((row, i) => {
-        ctx.save();
-        ctx.globalAlpha = i === hover ? 1 : 0.55;
-        K.dot(S, v.X(row[j]), mid, i === hover ? c.ink : colors(c)[j], i === hover ? 6 : 4.2);
-        ctx.restore();
+      // gewählter Punkt und Ausreisser liegen obenauf, damit andere sie nicht verdecken
+      onTop(indices(cur.C.length), sel, out).forEach(i => {
+        const x = v.X(cur.C[i][j]);
+        if (i === out) {
+          ringDot(x, mid, c.violet, i === sel ? 6.5 : 5.5);
+        } else if (i === sel) {
+          ringDot(x, mid, c.ink, 6);
+        } else {
+          ctx.save();
+          ctx.globalAlpha = 0.55;
+          K.dot(S, x, mid, colors(c)[j], 4.2);
+          ctx.restore();
+        }
       });
     });
   }
@@ -539,14 +693,14 @@
       const t = Math.min(1, (now - stepAnim.start) / STEP_MS);
       const e = K.ease(t);
       setParams(stepAnim.from.map((a, i) => a + (stepAnim.to[i] - a) * e));
-      if (t >= 1) { stepAnim = null; persist(); }
+      if (t >= 1) { stepAnim = null; recordHistory(errorAt(params())); persist(); }
       syncAngleSliders();
       syncText();
       dirty = true;
     }
     const fit = S.fit();
     if (!fit) return;
-    if (fit === "changed") dirty = true;
+    if (fit === "changed") { dirty = true; drawSpark(current()); }
     if (!dirty) return;
     dirty = false;
     draw();
@@ -560,12 +714,12 @@
     let bestD = radius;
     if (state.dim === 2) {
       const v = view2();
-      state.points2.forEach((q, i) => {
+      pts().forEach((q, i) => {
         const d = Math.hypot(p[0] - v.X(q[0]), p[1] - v.Y(q[1]));
         if (d < bestD) { best = i; bestD = d; }
       });
     } else {
-      state.points3.forEach((q, i) => {
+      pts().forEach((q, i) => {
         if (!q.screen) return;
         const d = Math.hypot(p[0] - q.screen[0], p[1] - q.screen[1]);
         if (d < bestD) { best = i; bestD = d; }
@@ -581,7 +735,11 @@
     const L = layout();
     if (!inBox(L.main, p)) return;
     if (state.dim === 3) {
-      drag = { type: "rotate", start: p, yaw: state.yaw, pitch: state.pitch };
+      // Den Ausreisser kann man auch in 3D ziehen (parallel zum Bildschirm), sonst dreht Ziehen die Ansicht
+      const idx = hitPoint(p);
+      drag = idx >= 0 && idx === outIndex()
+        ? { type: "out3", idx, start: p, from: state.out3.slice() }
+        : { type: "rotate", start: p, yaw: state.yaw, pitch: state.pitch };
     } else {
       const idx = hitPoint(p);
       drag = idx >= 0 ? { type: "point", idx, start: p } : { type: "add", start: p };
@@ -594,18 +752,29 @@
     if (!drag) {
       const idx = inBox(layout().main, p) ? hitPoint(p) : -1;
       if (idx !== hover) { hover = idx; dirty = true; }
-      canvas.style.cursor = state.dim === 3 ? (inBox(layout().main, p) ? "move" : "default") : idx >= 0 ? "grab" : (inBox(layout().main, p) ? "crosshair" : "default");
+      const inMain = inBox(layout().main, p);
+      canvas.style.cursor = idx >= 0 && (state.dim === 2 || idx === outIndex()) ? "grab"
+        : !inMain ? "default" : state.dim === 3 ? "move" : "crosshair";
       return;
     }
     if (drag.type === "rotate") {
       state.yaw = drag.yaw + (p[0] - drag.start[0]) * 0.01;
       state.pitch = K.clamp(drag.pitch + (p[1] - drag.start[1]) * 0.008, -0.2, 1.4);
       dirty = true;
+    } else if (drag.type === "out3") {
+      // Bildschirm nach rechts / oben als Richtungen im Raum (Umkehrung von projector)
+      const sc = projScale(layout().main);
+      const right = [Math.cos(state.yaw), -Math.sin(state.yaw), 0];
+      const up = [Math.sin(state.pitch) * Math.sin(state.yaw), Math.sin(state.pitch) * Math.cos(state.yaw), Math.cos(state.pitch)];
+      const moved = add(drag.from, add(scale(right, (p[0] - drag.start[0]) / sc), scale(up, -(p[1] - drag.start[1]) / sc)));
+      state.out3 = moved.map(x => round2(K.clamp(x, -6, 6)));
+      resetSearch();
+      changed();
     } else if (drag.type === "point") {
       const v = view2();
-      state.points2[drag.idx] = [snap(K.clamp(v.fromX(p[0]), -VIEW2, VIEW2)), snap(K.clamp(v.fromY(p[1]), -VIEW2, VIEW2))];
-      stepCount = 0;
-      lastStep = null;
+      const q = [snap(K.clamp(v.fromX(p[0]), -VIEW2, VIEW2)), snap(K.clamp(v.fromY(p[1]), -VIEW2, VIEW2))];
+      if (drag.idx === outIndex()) state.out2 = q; else state.points2[drag.idx] = q;
+      resetSearch();
       changed();
     }
   });
@@ -615,8 +784,7 @@
     if (drag.type === "add" && event.type === "pointerup" && Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) < 6 && state.points2.length < MAX_POINTS) {
       const v = view2();
       state.points2.push([snap(v.fromX(p[0])), snap(v.fromY(p[1]))]);
-      stepCount = 0;
-      lastStep = null;
+      resetSearch();
       changed();
     }
     drag = null;
@@ -631,20 +799,18 @@
     if (state.dim !== 2) return;
     const idx = hitPoint(S.pointer(event));
     if (idx < 0) return;
-    state.points2.splice(idx, 1);
+    if (idx === outIndex()) state.out2 = null; else state.points2.splice(idx, 1);
     hover = -1;
-    stepCount = 0;
-    lastStep = null;
+    resetSearch();
     changed();
   });
 
   // ---------- Knöpfe ----------
   function newCloud() {
-    if (state.dim === 2) state.points2 = cloud2(state.count);
-    else state.points3 = cloud3(state.count);
-    stepAnim = null;
-    stepCount = 0;
-    lastStep = null;
+    // neue Wolke ohne Ausreisser
+    if (state.dim === 2) { state.points2 = cloud2(state.count); state.out2 = null; }
+    else { state.points3 = cloud3(state.count); state.out3 = null; }
+    resetSearch();
     changed();
   }
   els.shape.forEach(btn => btn.addEventListener("click", () => {
@@ -654,9 +820,7 @@
   els.dim.forEach(btn => btn.addEventListener("click", () => {
     state.dim = Number(btn.dataset.pcaDim);
     if (state.dim === 2 && state.shape === "planar") state.shape = "random";
-    stepAnim = null;
-    stepCount = 0;
-    lastStep = null;
+    resetSearch();
     hover = -1;
     buildAngleSliders();
     changed();
@@ -664,9 +828,7 @@
   els.target.forEach(btn => btn.addEventListener("click", () => {
     if (state.target === btn.dataset.pcaTarget) return;
     state.target = btn.dataset.pcaTarget;
-    stepAnim = null;
-    stepCount = 0;
-    lastStep = null;
+    resetSearch();
     changed();
   }));
   els.step.addEventListener("click", () => { if (pts().length >= 2) doStep(); });
@@ -687,20 +849,31 @@
     els.train.textContent = on ? "Stopp" : "Train";
   }
   els.train.addEventListener("click", () => setTrain(!trainTimer));
+  // Jeder andere Knopf (Form, Raum, Gerade/Ebene, Schritt, Punkte, Ausreisser, Zurücksetzen) beendet das Training
+  panel.addEventListener("click", event => {
+    const btn = event.target.closest("button");
+    if (btn && btn !== els.train && trainTimer) setTrain(false);
+  }, true);
   els.random.addEventListener("click", newCloud);
   els.clear.addEventListener("click", () => {
     state.points2 = [];
-    stepCount = 0;
-    lastStep = null;
+    state.out2 = null;
+    resetSearch();
+    changed();
+  });
+  // «Ausreisser»: einmal drücken setzt ihn, nochmals drücken nimmt ihn weg
+  els.outlier.addEventListener("click", () => {
+    const key = state.dim === 2 ? "out2" : "out3";
+    state[key] = state[key] ? null : placeOutlier();
+    hover = -1;
+    resetSearch();
     changed();
   });
   els.errors.addEventListener("change", () => { state.errors = els.errors.checked; dirty = true; persist(); });
   els.reset.addEventListener("click", () => {
     setTrain(false);
     Object.assign(state, defaults());
-    stepAnim = null;
-    stepCount = 0;
-    lastStep = null;
+    resetSearch();
     buildAngleSliders();
     changed();
   });
