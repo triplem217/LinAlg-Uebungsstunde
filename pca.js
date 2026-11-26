@@ -8,6 +8,8 @@
   //   2D: b₂ · 3D Gerade: b₂ und b₃ · 3D Ebene: b₃.
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
   // «Ausreisser» setzt einen zusätzlichen Punkt dorthin, wo er die Hauptrichtung am stärksten verdreht.
+  // Bei einer neuen Wolke sind die Streifen unten leer. Vor dem ersten Schritt zeigt eine Einführung
+  // Komponente um Komponente, woher sie kommen: Lote auf die Gerade bₖ, dann Flug in den Streifen.
 
   const K = window.LinlabKit;
   const root = document.getElementById("linlab-app");
@@ -254,16 +256,34 @@
     return best.map(round2);
   }
 
+  // ---------- Einführung: woher die Streifen kommen ----------
+  const GLIDE_MS = 1200;   // Kopien gleiten senkrecht auf die Gerade bₖ
+  const PAUSE_MS = 300;
+  const FLY_MS = 1200;     // und fliegen dann in den Streifen bₖ
+  const SKIP_MS = 700;     // «Überspringen»: restliche Streifen auf einmal
+  const shown = { 2: 0, 3: 0 };   // wie viele Streifen (b₁, b₂, …) pro Raum schon gezeigt sind
+  let intro = null;               // { after: "train" | "step", anim: null | { js, start, skip } }
+  const shownNow = () => shown[state.dim];
+  function introPhase(now) {
+    const a = intro && intro.anim;
+    if (!a) return null;
+    const e = now - a.start;
+    if (a.skip) return { glide: 0, fly: K.ease(K.clamp(e / SKIP_MS, 0, 1)), done: e >= SKIP_MS };
+    return {
+      glide: K.ease(K.clamp(e / GLIDE_MS, 0, 1)),
+      fly: K.ease(K.clamp((e - GLIDE_MS - PAUSE_MS) / FLY_MS, 0, 1)),
+      done: e >= GLIDE_MS + PAUSE_MS + FLY_MS
+    };
+  }
+
   // ---------- Schritt der Suche ----------
   let stepAnim = null;
   let stepCount = 0;
-  let lastStep = null;
-  // MSE-Verlauf: Fehleranteil vor dem ersten und nach jedem weiteren Schritt
+  // Fehlerverlauf: Fehleranteil vor dem ersten und nach jedem weiteren Schritt
   let history = [];
   function resetSearch() {
     stepAnim = null;
     stepCount = 0;
-    lastStep = null;
     history = [];
   }
   function recordHistory(f) {
@@ -297,10 +317,8 @@
       }
       to = clampParams(add(v, scale(dir, 0.7 * bestT)));
     }
-    const after = errorAt(to);
     if (!history.length) history.push(before);
     stepCount += 1;
-    lastStep = { before, after };
     stepAnim = { from: v, to, start: performance.now() };
   }
 
@@ -335,7 +353,7 @@
       const sl = K.slider({
         label: spec.label, min: spec.min, max: spec.max, step: 0.5, value: state[spec.key],
         format: v => `${K.fmt(v, 1)}°`,
-        onInput: v => { setTrain(false); state[spec.key] = v; resetSearch(); changed(); }
+        onInput: v => { setTrain(false); stopIntro(); state[spec.key] = v; resetSearch(); changed(); }
       });
       sl.key = spec.key;
       els.angleHost.appendChild(sl.el);
@@ -373,36 +391,29 @@
   function syncText() {
     const cur = current();
     const n = cur.P.length;
-    els.status.textContent = n >= 2 ? `MSE ${mseText(cur.frac, cur)}` : "zu wenig Punkte";
+    els.status.textContent = n >= 2 ? `Fehler ${mseText(cur.frac, cur)}` : "zu wenig Punkte";
     const names = ["b₁", "b₂", "b₃"];
-    // MSE-Feld breiter, damit die Kurve Platz hat
-    els.metrics[0].parentElement.parentElement.style.gridTemplateColumns = `repeat(${state.dim}, minmax(0, 1fr)) minmax(0, ${state.dim === 2 ? 1.5 : 1.25}fr)`;
     els.metrics.forEach((el, i) => {
       const box = el.parentElement;
       if (i < state.dim) {
         box.hidden = false;
         box.querySelector("span").textContent = `Anteil entlang ${names[i]}`;
-        el.textContent = n >= 2 ? pct(cur.shares[i]) : "–";
+        el.textContent = n >= 2 && i < shownNow() ? pct(cur.shares[i]) : "–";
         box.classList.toggle("is-dimmed", false);
       } else if (i === 3) {
         box.hidden = false;
-        box.querySelector("span").textContent = "MSE";
+        box.querySelector("span").textContent = "Fehler";
         el.textContent = n >= 2 ? mseText(cur.frac, cur) : "–";
       } else {
         box.hidden = true;
       }
     });
-    if (n < 2) {
-      els.score.textContent = "";
-    } else if (lastStep) {
-      els.score.textContent = `Schritt ${stepCount}: MSE ${mseText(lastStep.before, cur)} → ${mseText(lastStep.after, cur)}`;
-    } else {
-      els.score.textContent = `MSE ${mseText(cur.frac, cur)}`;
-    }
+    // unter dem Verlauf nur die Anzahl Schritte
+    els.score.textContent = n >= 2 ? `Schritt ${stepCount}` : "";
     drawSpark(cur);
   }
 
-  // Kleine Kurve neben der MSE-Zahl: ein Punkt pro Schritt.
+  // Fehlerverlauf im Bereich «Training»: ein Punkt pro Schritt.
   // Während ein Schritt läuft, wandert der letzte Punkt mit.
   function drawSpark(cur) {
     const el = els.spark;
@@ -634,14 +645,27 @@
     });
   }
 
+  // Massstab der Streifen: alle gleich, so dass alle Koordinaten Platz haben
+  function stripViews(strips, cur) {
+    const labelW = 54 * S.k();
+    let R = 2;
+    cur.C.forEach(row => row.forEach(x => { R = Math.max(R, Math.abs(x) * 1.05); }));
+    return strips.map(box => ({ R, mid: box.y + box.h / 2, v: K.view({ x: box.x + labelW, y: box.y, w: box.w - labelW - 14, h: box.h }, [-R, R], [-1, 1]) }));
+  }
+  // Punkt im Raum → Bildschirm im Hauptbild
+  function mainScreen(box) {
+    if (state.dim === 3) return projector(box);
+    const v = K.view(box, [-VIEW2, VIEW2], [-VIEW2, VIEW2], { equal: true });
+    return p => [v.X(p[0]), v.Y(p[1])];
+  }
+
   function drawStrips(strips, c, cur) {
     const k = S.k();
     const ctx = S.ctx;
     const names = ["b₁", "b₂", "b₃"];
     const sel = selected();
     const out = outIndex();
-    let R = 2;
-    cur.C.forEach(row => row.forEach(x => { R = Math.max(R, Math.abs(x) * 1.05); }));
+    const views = stripViews(strips, cur);
     strips.forEach((box, j) => {
       const discarded = j >= keep();
       ctx.save();
@@ -650,14 +674,13 @@
       if (ctx.roundRect) ctx.roundRect(box.x, box.y, box.w, box.h, 10); else ctx.rect(box.x, box.y, box.w, box.h);
       ctx.fill();
       ctx.restore();
-      const labelW = 54 * k;
-      const v = K.view({ x: box.x + labelW, y: box.y, w: box.w - labelW - 14, h: box.h }, [-R, R], [-1, 1]);
-      const mid = box.y + box.h / 2;
+      const { v, mid, R } = views[j];
       K.line(S, [v.box.x, mid], [v.box.x + v.box.w, mid], c.axis, 1.2, { alpha: 0.6 });
       for (let t = Math.ceil(-R); t <= Math.floor(R); t += 1) {
         K.line(S, [v.X(t), mid - (t === 0 ? 8 : 4) * k], [v.X(t), mid + (t === 0 ? 8 : 4) * k], c.axis, t === 0 ? 1.6 : 1, { alpha: 0.6 });
       }
       K.label(S, names[j], box.x + 12, mid, colors(c)[j], { size: 18, weight: 800 });
+      if (j >= shownNow()) return;   // noch nicht eingeführt: leere Achse
       // gewählter Punkt und Ausreisser liegen obenauf, damit andere sie nicht verdecken
       onTop(indices(cur.C.length), sel, out).forEach(i => {
         const x = v.X(cur.C[i][j]);
@@ -675,7 +698,36 @@
     });
   }
 
-  function draw() {
+  // Einführung: Von jedem Punkt löst sich eine Kopie und gleitet senkrecht auf die Gerade bₖ
+  // (Fusspunkt m + cₖ·bₖ). Das Lot bleibt stehen. Danach fliegen die Kopien an ihre Stelle im Streifen bₖ.
+  function drawIntro(L, c, cur, ph) {
+    const ctx = S.ctx;
+    const { P, m, B, C } = cur;
+    const toMain = mainScreen(L.main);
+    const views = stripViews(L.strips, cur);
+    const out = outIndex();
+    const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    intro.anim.js.forEach(j => {
+      const col = colors(c)[j];
+      const paths = P.map((p, i) => {
+        const a = toMain(p);
+        const g = lerp2(a, toMain(add(m, scale(B[j], C[i][j]))), ph.glide);
+        return { i, a, g, q: lerp2(g, [views[j].v.X(C[i][j]), views[j].mid], ph.fly) };
+      });
+      if (ph.glide > 0) paths.forEach(({ a, g }) => K.line(S, a, g, col, 1.3, { alpha: 0.6 * (1 - ph.fly) }));
+      const order = onTop(indices(P.length), -1, out);
+      order.forEach(i => {
+        const { q } = paths[i];
+        ctx.save();
+        ctx.globalAlpha = 0.95 - 0.4 * ph.fly;
+        if (i === out) ringDot(q[0], q[1], c.violet, 5.5);
+        else K.dot(S, q[0], q[1], col, 4.2);
+        ctx.restore();
+      });
+    });
+  }
+
+  function draw(now) {
     const c = K.palette();
     const ctx = S.ctx;
     ctx.setTransform(S.dpr, 0, 0, S.dpr, 0, 0);
@@ -685,6 +737,8 @@
     const cur = current();
     if (state.dim === 2) drawMain2D(L.main, c, cur); else drawMain3D(L.main, c, cur);
     drawStrips(L.strips, c, cur);
+    const ph = introPhase(now);
+    if (ph) drawIntro(L, c, cur, ph);
   }
 
   function render(now = performance.now()) {
@@ -698,12 +752,16 @@
       syncText();
       dirty = true;
     }
+    if (intro && intro.anim) {
+      dirty = true;
+      if (introPhase(now).done) finishAnim();
+    }
     const fit = S.fit();
     if (!fit) return;
     if (fit === "changed") { dirty = true; drawSpark(current()); }
     if (!dirty) return;
     dirty = false;
-    draw();
+    draw(now);
   }
 
   // ---------- Maus ----------
@@ -807,9 +865,10 @@
 
   // ---------- Knöpfe ----------
   function newCloud() {
-    // neue Wolke ohne Ausreisser
+    // neue Wolke ohne Ausreisser, Streifen wieder leer
     if (state.dim === 2) { state.points2 = cloud2(state.count); state.out2 = null; }
     else { state.points3 = cloud3(state.count); state.out3 = null; }
+    shown[state.dim] = 0;
     resetSearch();
     changed();
   }
@@ -831,7 +890,13 @@
     resetSearch();
     changed();
   }));
-  els.step.addEventListener("click", () => { if (pts().length >= 2) doStep(); });
+  // «Schritt»: vor dem ersten Schritt zuerst die Einführung; während der Einführung heisst er «Überspringen»
+  els.step.addEventListener("click", () => {
+    if (intro) { skipIntro(); return; }
+    if (pts().length < 2) return;
+    if (shownNow() < state.dim) { startIntro("step"); return; }
+    doStep();
+  });
 
   // «Train»: drückt alle 1.5 s auf «Schritt», bis man wieder auf den Knopf drückt
   const TRAIN_MS = 1500;
@@ -845,19 +910,85 @@
         if (pts().length >= 2) doStep();
       }, TRAIN_MS);
     }
-    els.train.setAttribute("aria-pressed", String(on));
-    els.train.textContent = on ? "Stopp" : "Train";
+    syncSearchButtons();
   }
-  els.train.addEventListener("click", () => setTrain(!trainTimer));
+  // Während der Einführung: «Überspringen» (links) und «Weiter ›» (rechts, hervorgehoben).
+  // Solange eine Komponente animiert wird, wartet «Weiter ›».
+  function syncSearchButtons() {
+    const on = Boolean(intro);
+    const anim = intro && intro.anim;
+    els.train.textContent = on ? "Weiter ›" : trainTimer ? "Stopp" : "Train";
+    els.train.setAttribute("aria-pressed", String(!on && Boolean(trainTimer)));
+    els.train.disabled = Boolean(anim);
+    els.train.classList.toggle("primary-btn", on);
+    els.train.classList.toggle("quiet-btn", !on);
+    els.step.textContent = on ? "Überspringen" : "Schritt";
+    els.step.disabled = Boolean(anim && anim.skip);
+    els.step.classList.toggle("primary-btn", !on);
+    els.step.classList.toggle("quiet-btn", on);
+  }
+  function startIntro(after) {
+    intro = { after, anim: null };
+    nextComponent();
+  }
+  // nächste Komponente animieren: b₁, dann b₂, (b₃)
+  function nextComponent() {
+    intro.anim = { js: [shownNow()], start: performance.now(), skip: false };
+    syncSearchButtons();
+    dirty = true;
+  }
+  function finishAnim() {
+    const a = intro.anim;
+    shown[state.dim] = Math.max(shownNow(), Math.max(...a.js) + 1);
+    intro.anim = null;
+    if (a.skip) { intro = null; setTrain(true); } else syncSearchButtons();
+    syncText();
+    dirty = true;
+  }
+  // «Weiter ›»: nächste Komponente; nach der letzten das, was man zu Beginn gedrückt hat
+  function advanceIntro() {
+    if (!intro || intro.anim) return;
+    if (shownNow() < state.dim) { nextComponent(); return; }
+    const after = intro.after;
+    intro = null;
+    if (after === "train") { setTrain(true); return; }
+    syncSearchButtons();
+    doStep();
+  }
+  // «Überspringen»: restliche Streifen fliegen auf einmal hinein, dann startet das Training
+  function skipIntro() {
+    const js = indices(state.dim).slice(shownNow());
+    if (!js.length) { intro = null; setTrain(true); return; }
+    intro.anim = { js, start: performance.now(), skip: true };
+    syncSearchButtons();
+    dirty = true;
+  }
+  // Abbrechen: schon gezeigte Streifen bleiben, der nächste Train-Klick macht mit der nächsten Komponente weiter
+  function stopIntro() {
+    if (!intro) return;
+    intro = null;
+    syncSearchButtons();
+    syncText();
+    dirty = true;
+  }
+  els.train.addEventListener("click", () => {
+    if (intro) { advanceIntro(); return; }
+    if (!trainTimer && pts().length >= 2 && shownNow() < state.dim) { startIntro("train"); return; }
+    setTrain(!trainTimer);
+  });
   // Jeder andere Knopf (Form, Raum, Gerade/Ebene, Schritt, Punkte, Ausreisser, Zurücksetzen) beendet das Training
+  // und bricht die Einführung ab
   panel.addEventListener("click", event => {
     const btn = event.target.closest("button");
-    if (btn && btn !== els.train && trainTimer) setTrain(false);
+    if (!btn) return;
+    if (btn !== els.train && trainTimer) setTrain(false);
+    if (btn !== els.train && btn !== els.step) stopIntro();
   }, true);
   els.random.addEventListener("click", newCloud);
   els.clear.addEventListener("click", () => {
     state.points2 = [];
     state.out2 = null;
+    shown[2] = 0;
     resetSearch();
     changed();
   });
@@ -872,7 +1003,10 @@
   els.errors.addEventListener("change", () => { state.errors = els.errors.checked; dirty = true; persist(); });
   els.reset.addEventListener("click", () => {
     setTrain(false);
+    stopIntro();
     Object.assign(state, defaults());
+    shown[2] = 0;
+    shown[3] = 0;
     resetSearch();
     buildAngleSliders();
     changed();

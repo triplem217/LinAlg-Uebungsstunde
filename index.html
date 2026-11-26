@@ -1438,9 +1438,10 @@
     /* PCA: Schritt und Train nebeneinander */
     #linlab-app .pca-search { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     #linlab-app #pca-train[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #fff; }
-    #linlab-app .lk-metrics > div.pca-mse { grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-items: center; }
-    #linlab-app .pca-mse > span { grid-column: 1 / -1; }
-    #linlab-app #pca-spark { display: block; width: 100%; height: 30px; }
+    #linlab-app .pca-curve { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+    #linlab-app #pca-spark { display: block; width: 100%; height: 40px; }
+    #linlab-app .pca-curve .lk-score { margin: 0; white-space: nowrap; }
+    #linlab-app .pca-search button:disabled { opacity: 0.45; cursor: default; }
     #linlab-app .pca-point-btns { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
     #linlab-app #pca-outlier[aria-pressed="true"] { border-color: #7258c8; background: #7258c8; color: #fff; }
 
@@ -1851,7 +1852,7 @@
             <div><span></span><strong id="pca-m1"></strong></div>
             <div><span></span><strong id="pca-m2"></strong></div>
             <div><span></span><strong id="pca-m3"></strong></div>
-            <div class="pca-mse"><span></span><strong id="pca-m4"></strong><canvas id="pca-spark" aria-hidden="true"></canvas></div>
+            <div><span></span><strong id="pca-m4"></strong></div>
           </div>
         </section>
 
@@ -1874,12 +1875,15 @@
           </section>
 
           <section class="application-control-section">
-            <h3>Suche</h3>
+            <h3>Training</h3>
             <div class="pca-search">
               <button class="primary-btn" id="pca-step" type="button">Schritt</button>
               <button class="quiet-btn" id="pca-train" type="button" aria-pressed="false">Train</button>
             </div>
-            <p class="lk-score" id="pca-score"></p>
+            <div class="pca-curve">
+              <canvas id="pca-spark" aria-label="Fehlerverlauf: ein Punkt pro Schritt"></canvas>
+              <p class="lk-score" id="pca-score"></p>
+            </div>
           </section>
 
           <section class="application-control-section">
@@ -2046,7 +2050,7 @@
   <script src="./vendor/three/three.global.js"></script>
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
-  <script src="./pca.js?v=2026-11-26-8"></script>
+  <script src="./pca.js?v=2026-11-26-10"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
   <script src="./coriolis.js?v=2026-11-26-10"></script>
   <script>
