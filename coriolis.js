@@ -526,7 +526,19 @@
     const d = sp.N.clone().multiplyScalar(Math.cos(alpha)).addScaledVector(sp.E, Math.sin(alpha));
     return sp.P.clone().multiplyScalar(Math.cos(sigma)).addScaledVector(d, Math.sin(sigma)).multiplyScalar(r);
   }
-  const trackAt = (ti, r = 1.004) => geoPoint((VIS_ARC * ti) / p.T, p.A + theta(ti, p.k), r);
+  // Ablenkwinkel auf dieser Seite: wie im Beispiel, aber mit dem Breitengrad entlang der (vergrösserten) Bahn.
+  // Seitliche Verschiebung d(t) = ∫₀ᵗ∫₀^τ 2Ω·sin φ(s)·v ds dτ, im Bild als Drehung der Flugrichtung um θ(t) = d(t)/(v·t).
+  // Bei festem Breitengrad ist das genau θ = Ω·sin φ·t wie im Beispiel; vom Äquator nach Norden wächst es langsam an.
+  const SN = 480;
+  let thetaG = null;                        // G(tᵢ) = ∫₀^tᵢ ∫₀^τ sin φ(s) ds dτ an den Stützstellen
+  function thetaS(t) {
+    if (t <= 0 || !thetaG) return 0;
+    const x = Math.min(SN, (t / p.T) * SN);
+    const i = Math.min(SN - 1, Math.floor(x));
+    const g = thetaG[i] + (thetaG[i + 1] - thetaG[i]) * (x - i);
+    return (2 * p.k * OM * g) / t;
+  }
+  const trackAt = (ti, r = 1.004) => geoPoint((VIS_ARC * ti) / p.T, p.A + thetaS(ti), r);
   function dashedTube(points, color, radius, every = 4, on = 2) {
     const list = [];
     for (let i = 0; i + on < points.length; i += every) {
@@ -545,6 +557,20 @@
       N: new THREE.Vector3(-Math.sin(la) * Math.cos(lo), Math.cos(la), Math.sin(la) * Math.sin(lo)),
       E: new THREE.Vector3(-Math.sin(lo), 0, -Math.cos(lo))
     };
+    // sin φ entlang der Bahn (y-Koordinate auf der Einheitskugel), zweimal aufintegriert (Trapezregel)
+    const h = p.T / SN;
+    const sinLat = i => geoPoint((VIS_ARC * i) / SN, p.A).y;
+    thetaG = new Float64Array(SN + 1);
+    let F = 0;
+    let prevS = sinLat(0);
+    let prevF = 0;
+    for (let i = 1; i <= SN; i += 1) {
+      const sI = sinLat(i);
+      F += ((prevS + sI) / 2) * h;
+      thetaG[i] = thetaG[i - 1] + ((prevF + F) / 2) * h;
+      prevS = sI;
+      prevF = F;
+    }
     // gebogene Spur am Boden (erdfest), gestrichelt; wird beim Flug nach und nach sichtbar
     const pts = [];
     for (let i = 0; i <= N; i += 1) pts.push(trackAt((p.T * i) / N));
@@ -782,7 +808,7 @@
       + (state.vis.target && tau >= 1 ? `<br><span style="color:${DIST_CSS}">Distanz zum Ziel ${fmtLen(realDistance(t))}</span>` : "");
   }
   // mix: 1 raumfest (1st POV), 0 erdfest (3rd POV und «Aus dem Weltraum»)
-  function drawMM(t, th, mix = cockpitMix(), showTarget = state.vis.target) {
+  function drawMM(t, th, mix = cockpitMix(), showTarget = state.vis.target, thetaFn = ti => theta(ti, p.k)) {
     if (els.mm.hidden) return;
     const cv = els.mm;
     const S = cv.width;
@@ -841,7 +867,7 @@
       x.beginPath();
       for (let i = 0; i <= 80; i += 1) {
         const ti = (t * i) / 80;
-        const q = tp(p.vh * ti, theta(ti, p.k) + rot);
+        const q = tp(p.vh * ti, thetaFn(ti) + rot);
         if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
       }
       x.stroke();
@@ -1011,7 +1037,7 @@
     const upto = tau * N;
     trackDashes.forEach(m => { m.visible = m.userData.end <= upto + 0.5; });
     // gerader Flug (raumfest) vom Abschussort bis zum Geschoss, in der aktuellen Richtung A + θ(t)
-    const alpha = p.A + theta(t, p.k);
+    const alpha = p.A + thetaS(t);
     const sig = VIS_ARC * tau;
     straightMesh.geometry.dispose();
     if (sig > 1e-4) {
@@ -1047,7 +1073,7 @@
     headLight.position.copy(sCam.position);
     sStars.position.copy(sCam.position);
     R.render(sScene, sCam);
-    drawMM(t, theta(t, p.k), 0, true);                    // Karte erdfest: gerader Flug und gebogene Spur
+    drawMM(t, thetaS(t), 0, true, thetaS);                // Karte erdfest: gerader Flug und gebogene Spur
     els.tmO.textContent = `${nf(t, t < 10 ? 2 : 0)} s`;
   }
 
