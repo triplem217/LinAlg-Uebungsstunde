@@ -1442,6 +1442,7 @@
     #linlab-app #pca-spark { display: block; width: 100%; height: 40px; }
     #linlab-app .pca-curve .lk-score { margin: 0; white-space: nowrap; }
     #linlab-app .pca-search button:disabled { opacity: 0.45; cursor: default; }
+    #linlab-app #pca-count-host { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; }
     #linlab-app .pca-point-btns { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
     #linlab-app #pca-outlier[aria-pressed="true"] { border-color: #7258c8; background: #7258c8; color: #fff; }
 
@@ -1841,7 +1842,6 @@
       <div class="apps-board lk-panel" data-application-panel="pca" hidden>
         <header class="app-head">
           <h2>PCA: Hauptrichtungen</h2>
-          <strong class="application-live-value" id="pca-status"></strong>
           <button class="app-reset" id="pca-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
         </header>
         <section class="lk-visual" aria-label="Punktwolke mit einstellbaren Richtungen und Koordinaten entlang jeder Richtung">
@@ -2050,7 +2050,7 @@
   <script src="./vendor/three/three.global.js"></script>
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
-  <script src="./pca.js?v=2026-11-26-13"></script>
+  <script src="./pca.js?v=2026-11-26-15"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
   <script src="./coriolis.js?v=2026-11-26-10"></script>
   <script>

@@ -7,7 +7,8 @@
   // Fehler = Summe der Quadrate in den weggelassenen Richtungen
   //   2D: b₂ · 3D Gerade: b₂ und b₃ · 3D Ebene: b₃.
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
-  // «Ausreisser» setzt einen zusätzlichen Punkt dorthin, wo er die Hauptrichtung am stärksten verdreht.
+  // «Ausreisser» setzt eine enge Wolke (Anzahl per Regler) dorthin, wo sie die Hauptrichtung am stärksten verdreht.
+  // Achsen und Gitter laufen durch den Schwerpunkt; verschiebt er sich, gleiten sie weich mit.
   // Bei einer neuen Wolke sind die Streifen unten leer. «Schritt» zeigt vor dem ersten Schritt eine Einführung
   // zum Durchklicken, Komponente um Komponente: Lote auf die Gerade bₖ, dann Flug in den Streifen.
   // «Train» überspringt sie: die Streifen werden von links nach rechts eingeblendet, dann wird trainiert.
@@ -87,11 +88,14 @@
   const state = { shape: "random" };
   const defaults = () => ({
     dim: 2, target: "line", count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
-    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40), out2: null, out3: null
+    yaw: 0.7, pitch: 0.35, points2: cloud2(40), points3: cloud3(40), oc2: null, oc3: null, outCount: 10
   });
   Object.assign(state, defaults());
   const validPt = (p, d) => Array.isArray(p) && p.length === d && p.every(Number.isFinite) && p.every(v => Math.abs(v) < 50);
   const validPts = (list, d) => Array.isArray(list) && list.length <= MAX_POINTS && list.every(p => validPt(p, d));
+  // Ausreisserwolke: Mittelpunkt c und Abweichungen o der einzelnen Punkte
+  const validCloud = (oc, d) => Boolean(oc) && validPt(oc.c, d) && Array.isArray(oc.o) && oc.o.length >= 1 && oc.o.length <= 50
+    && oc.o.every(q => validPt(q, d));
   (() => {
     const s = saved.load();
     if (!s) return;
@@ -108,17 +112,19 @@
     state.pitch = K.num(s.pitch, -0.2, 1.4, state.pitch);
     if (validPts(s.points2, 2)) state.points2 = s.points2;
     if (validPts(s.points3, 3)) state.points3 = s.points3;
-    if (validPt(s.out2, 2)) state.out2 = s.out2;
-    if (validPt(s.out3, 3)) state.out3 = s.out3;
+    state.outCount = Math.round(K.num(s.outCount, 1, 50, state.outCount));
+    if (validCloud(s.oc2, 2)) state.oc2 = s.oc2;
+    if (validCloud(s.oc3, 3)) state.oc3 = s.oc3;
   })();
   const persist = () => saved.save(state);
 
   // ---------- Rechnen ----------
-  // Alle Punkte der Wolke; ein allfälliger Ausreisser steht am Schluss
+  // Alle Punkte: die eigene Wolke, danach eine allfällige Ausreisserwolke
   const own = () => (state.dim === 2 ? state.points2 : state.points3);
-  const outlier = () => (state.dim === 2 ? state.out2 : state.out3);
-  const pts = () => (outlier() ? [...own(), outlier()] : own());
-  const outIndex = () => (outlier() ? own().length : -1);
+  const cloudKey = () => (state.dim === 2 ? "oc2" : "oc3");
+  const cloud = () => state[cloudKey()];
+  const pts = () => (cloud() ? own().concat(cloud().o.map(d => add(cloud().c, d))) : own());
+  const isOut = i => Boolean(cloud()) && i >= own().length;
   const keep = () => (state.dim === 2 || state.target === "line" ? 1 : 2);
   const params = () => (state.dim === 2 ? [state.theta * DEG] : [state.alpha * DEG, state.beta * DEG]);
   function frameFrom(v) {
@@ -212,6 +218,11 @@
     const B = frameFrom(v);
     return B.slice(keep()).reduce((s, b) => s + quad(M, b), 0) / T;
   }
+  // Fehleranteil → MSE (mittlerer quadratischer Abstand)
+  function mseOf(frac) {
+    const { P, T } = data();
+    return P.length ? (frac * T) / P.length : 0;
+  }
   function current() {
     const { P, m, M, T } = data();
     const B = frameFrom(params());
@@ -221,44 +232,46 @@
     return { P, m, B, C, shares, frac, T };
   }
 
-  // ---------- Ausreisser ----------
-  // Unter vielen möglichen Orten weit weg vom Schwerpunkt wird der gewählt, der die beste Gerade
-  // (bzw. die Normale der besten Ebene) am stärksten verdreht.
-  function placeOutlier() {
+  // ---------- Ausreisserwolke ----------
+  // Ihr Mittelpunkt kommt dorthin, wo sie die beste Gerade (bzw. die Normale der besten Ebene) am stärksten
+  // verdreht; unter gleich starken Orten der nächste beim Schwerpunkt.
+  const CLOUD_SD = 0.35;
+  const cloudOffsets = (k, d) => Array.from({ length: k }, () => Array.from({ length: d }, () => round2(randn() * CLOUD_SD)));
+  function placeCloud(k) {
     const P = own();
     const d = state.dim;
-    if (P.length < 2) return d === 2 ? [3.6, -3.2] : [3.5, -3.5, 2.5];
+    if (P.length < 2) return d === 2 ? [3.2, -3] : [3, -3, 2];
     const m = meanOf(P, d);
     const M = scatter(P, m);
-    const w = P.length / (P.length + 1);            // neuer Punkt x: Streumatrix + n/(n+1) (x − m)(x − m)ᵀ
+    const w = (P.length * k) / (P.length + k);   // k Punkte bei x: Streumatrix + nk/(n+k) (x − m)(x − m)ᵀ
     const pick = d === 3 && state.target === "plane" ? 2 : 0;
     const ref = eigen(M)[pick].vector;
     const candidates = [];
     if (d === 2) {
-      for (let x = -4.5; x <= 4.5; x += 0.5) for (let y = -4.5; y <= 4.5; y += 0.5) candidates.push([x, y]);
+      for (let x = -4; x <= 4; x += 0.5) for (let y = -4; y <= 4; y += 0.5) candidates.push([x, y]);
     } else {
       const N = 400;
       for (let i = 0; i < N; i += 1) {
         const z = 1 - (2 * (i + 0.5)) / N;
         const r = Math.sqrt(1 - z * z);
         const phi = i * Math.PI * (3 - Math.sqrt(5));
-        candidates.push(add(m, [5 * r * Math.cos(phi), 5 * r * Math.sin(phi), 5 * z]).map(v => K.clamp(v, -6, 6)));
+        candidates.push(add(m, [4.5 * r * Math.cos(phi), 4.5 * r * Math.sin(phi), 4.5 * z]).map(v => K.clamp(v, -5, 5)));
       }
     }
-    let best = candidates[0];
-    let bestTurn = -1;
-    candidates.forEach(x => {
+    const scored = candidates.map(x => {
       const q = sub(x, m);
-      if (len(q) < 2.5) return;
+      if (len(q) < 2.5) return null;
       const M2 = M.map((row, i) => row.map((v, j) => v + w * q[i] * q[j]));
-      const turn = 1 - Math.abs(dot(eigen(M2)[pick].vector, ref));
-      if (turn > bestTurn + 1e-9) { bestTurn = turn; best = x; }
-    });
-    return best.map(round2);
+      return { x, turn: 1 - Math.abs(dot(eigen(M2)[pick].vector, ref)), dist: len(q) };
+    }).filter(Boolean);
+    if (!scored.length) return candidates[0].map(round2);
+    const top = Math.max(...scored.map(o => o.turn));
+    const best = scored.filter(o => o.turn >= top - 0.02).reduce((a, b) => (b.dist < a.dist ? b : a));
+    return best.x.map(round2);
   }
 
   // ---------- Einführung: woher die Streifen kommen ----------
-  const GLIDE_MS = 1200;   // Kopien gleiten senkrecht auf die Gerade bₖ
+  const GLIDE_MS = 1800;   // Kopien gleiten senkrecht auf die Gerade bₖ (langsam, damit man folgen kann)
   const PAUSE_MS = 300;
   const FLY_MS = 1200;     // und fliegen dann in den Streifen bₖ
   const shown = { 2: 0, 3: 0 };   // wie viele Streifen (b₁, b₂, …) pro Raum schon gezeigt sind
@@ -290,7 +303,8 @@
   // ---------- Schritt der Suche ----------
   let stepAnim = null;
   let stepCount = 0;
-  // Fehlerverlauf: Fehleranteil vor dem ersten und nach jedem weiteren Schritt
+  // Fehlerverlauf (MSE) vor dem ersten und nach jedem weiteren Schritt. Ändert sich die Ausreisserwolke während
+  // des Trainings, beginnt der nächste Schritt beim neuen Fehler: man sieht den Sprung und wie er wieder sinkt.
   let history = [];
   function resetSearch() {
     stepAnim = null;
@@ -374,13 +388,13 @@
       }
       stepAnim = { u, d, turn, start };
     }
-    if (!history.length) history.push(before);
+    const mseBefore = mseOf(before);
+    if (!history.length || Math.abs(history[history.length - 1] - mseBefore) > 1e-9) history.push(mseBefore);
     stepCount += 1;
   }
 
   // ---------- Bedienelemente ----------
   const els = {
-    status: root.querySelector("#pca-status"),
     dim: [...root.querySelectorAll("[data-pca-dim]")],
     target: [...root.querySelectorAll("[data-pca-target]")],
     targetGroup: root.querySelector("#pca-target-group"),
@@ -424,6 +438,20 @@
     onInput: v => { state.count = v; persist(); }
   });
   els.countHost.appendChild(countSlider.el);
+  // Grösse der Ausreisserwolke; eine vorhandene Wolke ändert sich sofort (gleicher Ort), das Training läuft weiter
+  const outSlider = K.slider({
+    label: "Ausreisser", min: 1, max: 50, step: 1, value: state.outCount,
+    format: v => String(v),
+    onInput: v => {
+      state.outCount = v;
+      const oc = cloud();
+      if (!oc) { persist(); return; }
+      oc.o = v < oc.o.length ? oc.o.slice(0, v) : oc.o.concat(cloudOffsets(v - oc.o.length, state.dim));
+      if (picked >= own().length + v) picked = -1;
+      changed();
+    }
+  });
+  els.countHost.appendChild(outSlider.el);
 
   function syncControls() {
     els.dim.forEach(btn => btn.setAttribute("aria-pressed", String(Number(btn.dataset.pcaDim) === state.dim)));
@@ -435,8 +463,9 @@
       if (btn.dataset.pcaShape === "planar") btn.hidden = state.dim !== 3;
     });
     els.errors.checked = state.errors;
-    els.outlier.setAttribute("aria-pressed", String(Boolean(outlier())));
+    els.outlier.setAttribute("aria-pressed", String(Boolean(cloud())));
     countSlider.set(state.count);
+    outSlider.set(state.outCount);
     syncAngleSliders();
   }
 
@@ -447,7 +476,6 @@
   function syncText() {
     const cur = current();
     const n = cur.P.length;
-    els.status.textContent = n >= 2 ? `Fehler ${mseText(cur.frac, cur)}` : "zu wenig Punkte";
     const names = ["b₁", "b₂", "b₃"];
     els.metrics.forEach((el, i) => {
       const box = el.parentElement;
@@ -484,10 +512,11 @@
     ctx.clearRect(0, 0, r.width, r.height);
     if (cur.P.length < 2) return;
     const c = K.palette();
-    const vals = history.length ? history.slice() : [cur.frac];
+    const now = mse(cur.frac, cur);
+    const vals = history.length ? history.slice() : [now];
     const xs = vals.map((_, i) => i);
-    if (stepAnim && Math.abs(cur.frac - vals[vals.length - 1]) > 1e-7) {
-      vals.push(cur.frac);
+    if (stepAnim && Math.abs(now - vals[vals.length - 1]) > 1e-7) {
+      vals.push(now);
       xs.push(xs.length - 1 + K.clamp((performance.now() - stepAnim.start) / STEP_MS, 0, 1));
     }
     // Höhe vom kleinsten bis zum grössten Wert, wie bei einer Lernkurve; links stehen die beiden Werte
@@ -495,7 +524,7 @@
     const hi = Math.max(...vals);
     const flat = hi - lo < 1e-9;
     ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
-    const texts = (flat ? [hi] : [hi, lo]).map(f => K.fmt(mse(f, cur), 3));
+    const texts = (flat ? [hi] : [hi, lo]).map(f => K.fmt(f, 3));
     const left = Math.round(Math.max(...texts.map(t => ctx.measureText(t).width)) + 8);
     const slots = Math.max(vals.length, 10);
     const pad = 6;
@@ -557,12 +586,12 @@
   const errorColor = c => (state.dim === 2 ? c.orange : state.target === "line" ? c.red : c.gold);
   const DASH = { alpha: 0.6, dash: [10, 7] };
   // Markierte Punkte: der per Klick ausgewählte (bleibt) und der unter der Maus bzw. der, der gerade gezogen wird
-  const active = () => (drag && drag.moved && (drag.type === "point" || drag.type === "out3") ? drag.idx : hover);
+  const active = () => (drag && drag.moved && (drag.type === "point" || drag.type === "cloud") ? drag.idx : hover);
   const marks = () => [picked, active()].filter((i, k, a) => i >= 0 && i < pts().length && a.indexOf(i) === k);
-  // Reihenfolge beim Zeichnen: gewöhnliche Punkte, dann der Ausreisser, zuletzt die markierten (liegen obenauf)
-  function onTop(order, mk, out) {
-    const rest = order.filter(i => !mk.includes(i) && i !== out);
-    if (out >= 0 && !mk.includes(out) && order.includes(out)) rest.push(out);
+  // Reihenfolge beim Zeichnen: gewöhnliche Punkte, dann die Ausreisser, zuletzt die markierten (liegen obenauf)
+  function onTop(order, mk) {
+    const rest = order.filter(i => !mk.includes(i) && !isOut(i));
+    order.forEach(i => { if (isOut(i) && !mk.includes(i)) rest.push(i); });
     mk.forEach(i => { if (order.includes(i)) rest.push(i); });
     return rest;
   }
@@ -573,9 +602,9 @@
     K.dot(S, x, y, color, radius);
   }
   // Ausreisser (violett) und markierte Punkte (dunkel) gross mit weissem Rand; der ausgewählte zusätzlich mit Ring
-  function specialDot(x, y, i, mk, out, c, radius) {
-    const col = i === out ? c.violet : c.ink;
-    ringDot(x, y, col, radius + (i === out && mk.includes(i) ? 1 : 0));
+  function specialDot(x, y, i, mk, c, radius) {
+    const col = isOut(i) ? c.violet : c.ink;
+    ringDot(x, y, col, radius);
     if (i !== picked) return;
     const ctx = S.ctx;
     ctx.save();
@@ -587,42 +616,61 @@
     ctx.restore();
   }
 
+  // Ursprung von Achsen und Gitter: der Schwerpunkt. Verschiebt er sich, gleitet der Ursprung in AXIS_MS hin.
+  const AXIS_MS = 600;
+  let axis = null;   // { from, to, start }
+  function axisNow(now = performance.now()) {
+    const m = data().m;
+    if (!axis || axis.to.length !== m.length) axis = { from: m.slice(), to: m.slice(), start: 0 };
+    const t = K.ease(K.clamp((now - axis.start) / AXIS_MS, 0, 1));
+    return axis.from.map((a, i) => a + (axis.to[i] - a) * t);
+  }
+  // neues Ziel, wenn sich der Schwerpunkt bewegt hat; true, solange der Ursprung noch gleitet
+  function updateAxis(now) {
+    const m = data().m;
+    const at = axisNow(now);
+    if (axis.to.some((a, i) => Math.abs(a - m[i]) > 1e-9)) axis = { from: at, to: m.slice(), start: now };
+    return now - axis.start < AXIS_MS;
+  }
+  const snapAxis = () => { axis = null; };   // neue Wolke: Ursprung gleich im Schwerpunkt
+  // 2D: fester Bildausschnitt (−5…5), die Punkte bleiben am Bildschirm stehen.
+  // Achsen, Gitter und Zahlen beziehen sich auf den Ursprung a (Zahlen = Abstand zum Schwerpunkt).
+  function view2D(box) {
+    const a = axisNow();
+    const v = K.view(box, [-VIEW2 - a[0], VIEW2 - a[0]], [-VIEW2 - a[1], VIEW2 - a[1]], { equal: true });
+    return { v, at: q => [v.X(q[0] - a[0]), v.Y(q[1] - a[1])], from: (x, y) => [v.fromX(x) + a[0], v.fromY(y) + a[1]] };
+  }
+
   function drawMain2D(box, c, cur) {
     const k = S.k();
     const ctx = S.ctx;
-    const v = K.view(box, [-VIEW2, VIEW2], [-VIEW2, VIEW2], { equal: true });
-    K.grid(S, v, c, { xStep: 1, yStep: 1 });
+    const { v, at } = view2D(box);
+    K.grid(S, v, c, { xStep: 1, yStep: 1 });   // Achsen und Gitter durch den Schwerpunkt
     const { m, B, C, P } = cur;
     const far = 20;
     ctx.save();
     K.clip(ctx, box);
     // Beide Hauptrichtungen als gestrichelte Geraden durch den Schwerpunkt
-    [0, 1].forEach(j => {
-      K.line(S, [v.X(m[0] - B[j][0] * far), v.Y(m[1] - B[j][1] * far)], [v.X(m[0] + B[j][0] * far), v.Y(m[1] + B[j][1] * far)], colors(c)[j], 2, DASH);
-    });
+    [0, 1].forEach(j => K.line(S, at(sub(m, scale(B[j], far))), at(add(m, scale(B[j], far))), colors(c)[j], 2, DASH));
     const mk = marks();
-    const out = outIndex();
-    const order = onTop(indices(P.length), mk, out);
+    const order = onTop(indices(P.length), mk);
     if (state.errors) {
       order.forEach(i => {
-        const p = P[i];
-        const foot = add(m, scale(B[0], C[i][0]));
-        K.line(S, [v.X(p[0]), v.Y(p[1])], [v.X(foot[0]), v.Y(foot[1])], errorColor(c), mk.includes(i) ? 3 : 1.8, { alpha: 0.75 });
+        K.line(S, at(P[i]), at(add(m, scale(B[0], C[i][0]))), errorColor(c), mk.includes(i) ? 3 : 1.8, { alpha: 0.75 });
       });
     }
     order.forEach(i => {
-      const p = P[i];
-      if (mk.includes(i) || i === out) specialDot(v.X(p[0]), v.Y(p[1]), i, mk, out, c, 6.5);
-      else K.dot(S, v.X(p[0]), v.Y(p[1]), c.ink, 4.5);
+      const q = at(P[i]);
+      if (mk.includes(i) || isOut(i)) specialDot(q[0], q[1], i, mk, c, mk.includes(i) ? 6.5 : 5);
+      else K.dot(S, q[0], q[1], c.ink, 4.5);
     });
     ctx.restore();
     if (P.length) {
-      const o = [v.X(m[0]), v.Y(m[1])];
+      const o = at(m);
       [0, 1].forEach(j => {
-        const tip = add(m, scale(B[j], 1.7));
-        K.arrow(S, o, [v.X(tip[0]), v.Y(tip[1])], colors(c)[j], 4);
-        const lab = add(m, scale(B[j], 2.3));
-        K.pill(S, ["b₁", "b₂"][j], v.X(lab[0]), v.Y(lab[1]), colors(c)[j], c, { size: 15 });
+        K.arrow(S, o, at(add(m, scale(B[j], 1.7))), colors(c)[j], 4);
+        const lab = at(add(m, scale(B[j], 2.3)));
+        K.pill(S, ["b₁", "b₂"][j], lab[0], lab[1], colors(c)[j], c, { size: 15 });
       });
       ctx.save();
       ctx.beginPath();
@@ -634,12 +682,12 @@
       ctx.stroke();
       ctx.restore();
     }
-    return v;
   }
 
   const projScale = box => Math.min(box.w, box.h) / 12.5;
+  // 3D: die Ansicht dreht um den Schwerpunkt der eigenen Wolke. Die Ausreisserwolke verschiebt sie nicht.
   function projector(box) {
-    const { m } = data();
+    const m = meanOf(own(), 3);
     const sc = projScale(box);
     const cx = box.x + box.w / 2;
     const cy = box.y + box.h / 2;
@@ -664,10 +712,11 @@
     const { m, B, C, P } = cur;
     ctx.save();
     K.clip(ctx, box);
-    // Koordinatenachsen durch den Ursprung
+    // Koordinatenachsen durch den Schwerpunkt
+    const a = axisNow();
     [[[5, 0, 0], "x"], [[0, 5, 0], "y"], [[0, 0, 5], "z"]].forEach(([e, name]) => {
-      K.line(S, P3(scale(e, -1)), P3(e), c.axis, 1.2, { alpha: 0.45 });
-      const s = P3(scale(e, 1.08));
+      K.line(S, P3(sub(a, e)), P3(add(a, e)), c.axis, 1.2, { alpha: 0.45 });
+      const s = P3(add(a, scale(e, 1.08)));
       K.label(S, name, s[0], s[1], c.muted, { size: 13, align: "center" });
     });
     if (state.target === "plane") {
@@ -695,8 +744,7 @@
     // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
     const screen = P.map(p => P3(p));
     const mk = marks();
-    const out = outIndex();
-    const order = onTop(indices(P.length).sort((a, b) => screen[b][2] - screen[a][2]), mk, out);
+    const order = onTop(indices(P.length).sort((a, b) => screen[b][2] - screen[a][2]), mk);
     const depths = screen.map(s => s[2]);
     const dMin = Math.min(...depths, 0);
     const dMax = Math.max(...depths, 1);
@@ -710,8 +758,8 @@
         const f = P3(foot);
         K.line(S, [s[0], s[1]], [f[0], f[1]], errorColor(c), mk.includes(i) ? 3 : 1.6, { alpha: 0.7 });
       }
-      if (mk.includes(i) || i === out) {
-        specialDot(s[0], s[1], i, mk, out, c, 6.5);
+      if (mk.includes(i) || isOut(i)) {
+        specialDot(s[0], s[1], i, mk, c, mk.includes(i) ? 6.5 : 5);
       } else {
         const near = 1 - (s[2] - dMin) / (dMax - dMin || 1);
         ctx.save();
@@ -742,9 +790,7 @@
   }
   // Punkt im Raum → Bildschirm im Hauptbild
   function mainScreen(box) {
-    if (state.dim === 3) return projector(box);
-    const v = K.view(box, [-VIEW2, VIEW2], [-VIEW2, VIEW2], { equal: true });
-    return p => [v.X(p[0]), v.Y(p[1])];
+    return state.dim === 3 ? projector(box) : view2D(box).at;
   }
 
   function drawStrips(strips, c, cur) {
@@ -752,7 +798,6 @@
     const ctx = S.ctx;
     const names = ["b₁", "b₂", "b₃"];
     const mk = marks();
-    const out = outIndex();
     const views = stripViews(strips, cur);
     strips.forEach((box, j) => {
       const discarded = j >= keep();
@@ -776,14 +821,14 @@
         fade = x => K.clamp((front - x) / 30, 0, 1);
       }
       // gewählter Punkt und Ausreisser liegen obenauf, damit andere sie nicht verdecken
-      onTop(indices(cur.C.length), mk, out).forEach(i => {
+      onTop(indices(cur.C.length), mk).forEach(i => {
         const x = v.X(cur.C[i][j]);
         const f = fade(x);
         if (f <= 0) return;
         ctx.save();
         ctx.globalAlpha = f;
-        if (mk.includes(i) || i === out) {
-          specialDot(x, mid, i, mk, out, c, i === out ? 5.5 : 6);
+        if (mk.includes(i) || isOut(i)) {
+          specialDot(x, mid, i, mk, c, mk.includes(i) ? 6 : 4.6);
         } else {
           ctx.globalAlpha = 0.55 * f;
           K.dot(S, x, mid, colors(c)[j], 4.2);
@@ -800,7 +845,6 @@
     const { P, m, B, C } = cur;
     const toMain = mainScreen(L.main);
     const views = stripViews(L.strips, cur);
-    const out = outIndex();
     const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     js.forEach(j => {
       const col = colors(c)[j];
@@ -811,12 +855,12 @@
         return { i, a, g, q: lerp2(g, [views[j].v.X(C[i][j]), views[j].mid], ph.fly) };
       });
       if (glide > 0) paths.forEach(({ a, g }) => K.line(S, a, g, col, 1.3, { alpha: 0.6 * (1 - ph.fly) }));
-      const order = onTop(indices(P.length), [], out);
+      const order = onTop(indices(P.length), []);
       order.forEach(i => {
         const { q } = paths[i];
         ctx.save();
         ctx.globalAlpha = 0.95 - 0.4 * ph.fly;
-        if (i === out) ringDot(q[0], q[1], c.violet, 5.5);
+        if (isOut(i)) ringDot(q[0], q[1], c.violet, 4.6);
         else K.dot(S, q[0], q[1], col, 4.2);
         ctx.restore();
       });
@@ -845,7 +889,7 @@
       const e = K.ease(t);
       if (stepAnim.u) setParams(paramsFromKey(geo(stepAnim.u, stepAnim.d, stepAnim.turn * e), params()));
       else setParams(stepAnim.from.map((a, i) => a + (stepAnim.to[i] - a) * e));
-      if (t >= 1) { stepAnim = null; recordHistory(errorAt(params())); persist(); }
+      if (t >= 1) { stepAnim = null; recordHistory(mseOf(errorAt(params()))); persist(); }
       syncAngleSliders();
       syncText();
       dirty = true;
@@ -863,6 +907,7 @@
         startTimer();
       }
     }
+    if (updateAxis(now)) dirty = true;
     const fit = S.fit();
     if (!fit) return;
     if (fit === "changed") { dirty = true; drawSpark(current()); }
@@ -872,19 +917,19 @@
   }
 
   // ---------- Maus ----------
-  const view2 = () => K.view(layout().main, [-VIEW2, VIEW2], [-VIEW2, VIEW2], { equal: true });
   function hitPoint(p) {
     const radius = 12 * S.k();
     let best = -1;
     let bestD = radius;
     if (state.dim === 2) {
-      const v = view2();
-      pts().forEach((q, i) => {
-        const d = Math.hypot(p[0] - v.X(q[0]), p[1] - v.Y(q[1]));
+      const { at } = view2D(layout().main);
+      data().P.forEach((q, i) => {
+        const s = at(q);
+        const d = Math.hypot(p[0] - s[0], p[1] - s[1]);
         if (d < bestD) { best = i; bestD = d; }
       });
     } else {
-      pts().forEach((q, i) => {
+      data().P.forEach((q, i) => {
         if (!q.screen) return;
         const d = Math.hypot(p[0] - q.screen[0], p[1] - q.screen[1]);
         if (d < bestD) { best = i; bestD = d; }
@@ -904,11 +949,11 @@
     const p = S.pointer(event);
     if (!inBox(layout().main, p)) return;
     const idx = hitPoint(p);
-    if (state.dim === 3) {
-      // Den Ausreisser kann man auch in 3D ziehen (parallel zum Bildschirm), sonst dreht Ziehen die Ansicht
-      drag = idx >= 0 && idx === outIndex()
-        ? { type: "out3", idx, start: p, from: state.out3.slice(), moved: false }
-        : { type: "rotate", idx, start: p, yaw: state.yaw, pitch: state.pitch, moved: false };
+    if (idx >= 0 && isOut(idx)) {
+      // die Ausreisserwolke zieht man als Ganzes, in 3D parallel zum Bildschirm
+      drag = { type: "cloud", idx, start: p, from: cloud().c.slice(), moved: false };
+    } else if (state.dim === 3) {
+      drag = { type: "rotate", idx, start: p, yaw: state.yaw, pitch: state.pitch, moved: false };
     } else {
       drag = idx >= 0 ? { type: "point", idx, start: p, moved: false } : { type: "void", start: p, moved: false };
     }
@@ -930,7 +975,7 @@
       const idx = inBox(layout().main, p) ? hitPoint(p) : -1;
       if (idx !== hover) { hover = idx; dirty = true; }
       const inMain = inBox(layout().main, p);
-      canvas.style.cursor = idx >= 0 ? (state.dim === 2 || idx === outIndex() ? "grab" : "pointer")
+      canvas.style.cursor = idx >= 0 ? (state.dim === 2 || isOut(idx) ? "grab" : "pointer")
         : !inMain ? "default" : state.dim === 3 ? "move" : "crosshair";
       return;
     }
@@ -942,19 +987,25 @@
       state.yaw = drag.yaw + (p[0] - drag.start[0]) * 0.01;
       state.pitch = K.clamp(drag.pitch + (p[1] - drag.start[1]) * 0.008, -0.2, 1.4);
       dirty = true;
-    } else if (drag.type === "out3") {
-      // Bildschirm nach rechts / oben als Richtungen im Raum (Umkehrung von projector)
-      const sc = projScale(layout().main);
-      const right = [Math.cos(state.yaw), -Math.sin(state.yaw), 0];
-      const up = [Math.sin(state.pitch) * Math.sin(state.yaw), Math.sin(state.pitch) * Math.cos(state.yaw), Math.cos(state.pitch)];
-      const moved = add(drag.from, add(scale(right, (p[0] - drag.start[0]) / sc), scale(up, -(p[1] - drag.start[1]) / sc)));
-      state.out3 = moved.map(x => round2(K.clamp(x, -6, 6)));
-      resetSearch();
+    } else if (drag.type === "cloud") {
+      // ganze Ausreisserwolke verschieben; ein laufendes Training richtet sich dabei neu aus
+      let delta;
+      if (state.dim === 2) {
+        const T2 = view2D(layout().main);
+        delta = sub(T2.from(p[0], p[1]), T2.from(drag.start[0], drag.start[1]));
+      } else {
+        // Bildschirm nach rechts / oben als Richtungen im Raum (Umkehrung von projector)
+        const sc = projScale(layout().main);
+        const right = [Math.cos(state.yaw), -Math.sin(state.yaw), 0];
+        const up = [Math.sin(state.pitch) * Math.sin(state.yaw), Math.sin(state.pitch) * Math.cos(state.yaw), Math.cos(state.pitch)];
+        delta = add(scale(right, (p[0] - drag.start[0]) / sc), scale(up, -(p[1] - drag.start[1]) / sc));
+      }
+      const lim = state.dim === 2 ? 4.5 : 5.5;
+      cloud().c = add(drag.from, delta).map(x => round2(K.clamp(x, -lim, lim)));
       changed();
     } else if (drag.type === "point") {
-      const v = view2();
-      const q = [snap(K.clamp(v.fromX(p[0]), -VIEW2, VIEW2)), snap(K.clamp(v.fromY(p[1]), -VIEW2, VIEW2))];
-      if (drag.idx === outIndex()) state.out2 = q; else state.points2[drag.idx] = q;
+      const w = view2D(layout().main).from(p[0], p[1]);
+      state.points2[drag.idx] = [snap(K.clamp(w[0], -VIEW2, VIEW2)), snap(K.clamp(w[1], -VIEW2, VIEW2))];
       resetSearch();
       changed();
     }
@@ -966,8 +1017,8 @@
         // nichts ausgewählt: Klick ins Leere setzt einen neuen Punkt
         if (state.points2.length < MAX_POINTS) {
           const p = S.pointer(event);
-          const v = view2();
-          state.points2.push([snap(v.fromX(p[0])), snap(v.fromY(p[1]))]);
+          const w = view2D(layout().main).from(p[0], p[1]);
+          state.points2.push([snap(w[0]), snap(w[1])]);
           resetSearch();
           changed();
         }
@@ -985,8 +1036,8 @@
   canvas.addEventListener("dblclick", event => {
     if (state.dim !== 2) return;
     const idx = hitPoint(S.pointer(event));
-    if (idx < 0) return;
-    if (idx === outIndex()) state.out2 = null; else state.points2.splice(idx, 1);
+    if (idx < 0 || isOut(idx)) return;   // Ausreisser entfernt man mit dem Knopf
+    state.points2.splice(idx, 1);
     picked = picked === idx ? -1 : picked > idx ? picked - 1 : picked;
     hover = -1;
     resetSearch();
@@ -996,8 +1047,9 @@
   // ---------- Knöpfe ----------
   function newCloud() {
     // neue Wolke ohne Ausreisser, Streifen wieder leer
-    if (state.dim === 2) { state.points2 = cloud2(state.count); state.out2 = null; }
-    else { state.points3 = cloud3(state.count); state.out3 = null; }
+    if (state.dim === 2) { state.points2 = cloud2(state.count); state.oc2 = null; }
+    else { state.points3 = cloud3(state.count); state.oc3 = null; }
+    snapAxis();
     shown[state.dim] = 0;
     picked = -1;
     resetSearch();
@@ -1013,6 +1065,7 @@
     resetSearch();
     hover = -1;
     picked = -1;
+    snapAxis();
     buildAngleSliders();
     changed();
   }));
@@ -1124,26 +1177,30 @@
   // und bricht die Einführung ab
   panel.addEventListener("click", event => {
     const btn = event.target.closest("button");
-    if (!btn) return;
-    if (btn !== els.train && (trainTimer || reveal)) setTrain(false);
-    if (btn !== els.train && btn !== els.step) stopIntro();
+    // «Ausreisser» hält nichts an: so sieht man, wie sich das Modell neu ausrichten muss
+    if (!btn || btn === els.train || btn === els.outlier) return;
+    if (trainTimer || reveal) setTrain(false);
+    if (btn !== els.step) stopIntro();
   }, true);
   els.random.addEventListener("click", newCloud);
   els.clear.addEventListener("click", () => {
     state.points2 = [];
-    state.out2 = null;
+    state.oc2 = null;
     shown[2] = 0;
     picked = -1;
     resetSearch();
     changed();
   });
-  // «Ausreisser»: einmal drücken setzt ihn, nochmals drücken nimmt ihn weg
+  // «Ausreisser»: einmal drücken setzt die Wolke, nochmals drücken nimmt sie weg. Ein laufendes Training läuft weiter.
   els.outlier.addEventListener("click", () => {
-    const key = state.dim === 2 ? "out2" : "out3";
-    if (state[key] && picked === outIndex()) picked = -1;
-    state[key] = state[key] ? null : placeOutlier();
+    const key = cloudKey();
+    if (state[key]) {
+      if (picked >= own().length) picked = -1;
+      state[key] = null;
+    } else {
+      state[key] = { c: placeCloud(state.outCount), o: cloudOffsets(state.outCount, state.dim) };
+    }
     hover = -1;
-    resetSearch();
     changed();
   });
   els.errors.addEventListener("change", () => { state.errors = els.errors.checked; dirty = true; persist(); });
@@ -1151,6 +1208,7 @@
     setTrain(false);
     stopIntro();
     Object.assign(state, defaults());
+    snapAxis();
     shown[2] = 0;
     shown[3] = 0;
     picked = -1;
