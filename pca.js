@@ -4,12 +4,12 @@
   // PCA: Hauptrichtungen einer Punktwolke.
   // Die Richtungen b₁, b₂ (, b₃) bilden immer eine Orthonormalbasis und werden nur über Winkel eingestellt.
   // Koordinaten eines Punkts: cₖ = bₖ · (x − o), o = Ursprung der Basis.
-  // Fehler (MSE) = mittlerer quadratischer Abstand zur Geraden entlang b₁, in 2D und 3D
-  //   (Summe der Quadrate in den Richtungen b₂ und b₃).
+  // Fehler (MSE) = mittlerer quadratischer Abstand
+  //   2D: zur Geraden entlang b₁ (Richtung b₂) · 3D: zur Ebene aus b₁ und b₂ (Richtung b₃).
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
   // «Ausreisser» setzt eine enge Wolke (Anzahl per Regler) dorthin, wo sie die Hauptrichtung am stärksten verdreht.
   // Die Basis hat einen eigenen Ursprung o: bei einer neuen Wolke im Schwerpunkt, danach verschiebt ihn das Training
-  // (senkrecht zur Geraden), unabhängig vom festen Koordinatensystem x, y (, z).
+  // (senkrecht zur Geraden bzw. Ebene), unabhängig vom festen Koordinatensystem x, y (, z).
   // Bei einer neuen Wolke sind die Streifen unten leer. «Schritt» zeigt vor dem ersten Schritt eine Einführung
   // zum Durchklicken, Komponente um Komponente: Lote auf die Gerade bₖ, dann Flug in den Streifen.
   // «Train» überspringt sie: die Streifen werden von links nach rechts eingeblendet, dann wird trainiert.
@@ -134,7 +134,7 @@
   const isOut = i => Boolean(cloud()) && i >= own().length;
   const origin = () => (state.dim === 2 ? state.o2 : state.o3);
   const setOrigin = o => { if (state.dim === 2) state.o2 = o; else state.o3 = o; };
-  const keep = () => 1;   // reduziert wird immer auf die Gerade entlang b₁
+  const keep = () => (state.dim === 2 ? 1 : 2);   // 2D: Gerade entlang b₁ · 3D: Ebene aus b₁ und b₂
   const params = () => (state.dim === 2 ? [state.theta * DEG] : [state.alpha * DEG, state.beta * DEG]);
   function frameFrom(v) {
     if (state.dim === 2) {
@@ -227,7 +227,7 @@
     const q = sub(m, o);
     return M.map((row, i) => row.map((v, j) => v + P.length * q[i] * q[j]));
   }
-  // Fehler (MSE): mittlerer quadratischer Abstand der Punkte zur Geraden durch o entlang b₁
+  // Fehler (MSE): mittlerer quadratischer Abstand der Punkte zur Geraden (2D) bzw. Ebene (3D) durch o
   function errorWith(Mo, B) {
     const n = data().P.length;
     return n ? B.slice(keep()).reduce((s, b) => s + quad(Mo, b), 0) / n : 0;
@@ -246,7 +246,7 @@
   }
 
   // ---------- Ausreisserwolke ----------
-  // Ihr Mittelpunkt kommt dorthin, wo sie die beste Gerade am stärksten
+  // Ihr Mittelpunkt kommt dorthin, wo sie die beste Gerade (2D) bzw. die Normale der besten Ebene (3D) am stärksten
   // verdreht; unter gleich starken Orten der nächste beim Schwerpunkt.
   const CLOUD_SD = 0.35;
   const cloudOffsets = (k, d) => Array.from({ length: k }, () => Array.from({ length: d }, () => round2(randn() * CLOUD_SD)));
@@ -257,7 +257,7 @@
     const m = meanOf(P, d);
     const M = scatter(P, m);
     const w = (P.length * k) / (P.length + k);   // k Punkte bei x: Streumatrix + nk/(n+k) (x − m)(x − m)ᵀ
-    const ref = eigen(M)[0].vector;
+    const ref = eigen(M)[d === 3 ? 2 : 0].vector;
     const candidates = [];
     if (d === 2) {
       for (let x = -4; x <= 4; x += 0.5) for (let y = -4; y <= 4; y += 0.5) candidates.push([x, y]);
@@ -274,7 +274,7 @@
       const q = sub(x, m);
       if (len(q) < 2.5) return null;
       const M2 = M.map((row, i) => row.map((v, j) => v + w * q[i] * q[j]));
-      return { x, turn: 1 - Math.abs(dot(eigen(M2)[0].vector, ref)), dist: len(q) };
+      return { x, turn: 1 - Math.abs(dot(eigen(M2)[d === 3 ? 2 : 0].vector, ref)), dist: len(q) };
     }).filter(Boolean);
     if (!scored.length) return candidates[0].map(round2);
     const top = Math.max(...scored.map(o => o.turn));
@@ -330,23 +330,24 @@
   // Ein Schritt: Richtung des steilsten Abstiegs bestimmen, entlang dieser Richtung das Minimum suchen
   // und davon 70 % gehen. So bleiben mehrere sichtbare Schritte, und die Suche kommt sicher ans Ziel.
   // 2D: auf dem Winkel θ.
-  // 3D: direkt auf der Kugel für die Richtung u = b₁.
+  // 3D: direkt auf der Kugel für die Normale u = b₃ der Ebene aus b₁ und b₂.
   //     Über die Winkel α, β hätte die Suche bei β = ±90° einen toten Punkt: dort bewirkt α nichts,
   //     und über den Pol hinaus geht es nicht. Danach werden α und β aus u zurückgerechnet.
-  const keyDir = B => B[0];
+  const keyDir = B => B[2];
   function keyError(u, Mo) {
     const n = data().P.length;
     if (!n) return 0;
     const tr = Mo.reduce((s, r, i) => s + r[i], 0);
-    return (tr - quad(Mo, u)) / n;
+    return quad(Mo, u) / n;
   }
   const wrapPi = a => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
-  // Winkel (α, β) mit b₁ = ±u; von den zwei Möglichkeiten die, die näher bei `near` liegt
+  // Winkel (α, β) mit b₃ = ±u; von den Möglichkeiten die, die am nächsten bei `near` liegt.
+  // b₃ = (−sin β cos α, −sin β sin α, cos β), also cos β = u_z ≥ 0 (sonst −u nehmen).
   function paramsFromKey(u, near) {
-    const cands = [u, scale(u, -1)].map(w => {
-      const r = Math.hypot(w[0], w[1]);
-      return [r < 1e-9 ? near[0] : Math.atan2(w[1], w[0]), Math.asin(K.clamp(w[2], -1, 1))];
-    });
+    const w = u[2] >= 0 ? u : scale(u, -1);
+    const r = Math.hypot(w[0], w[1]);
+    const b = Math.acos(K.clamp(w[2], -1, 1));
+    const cands = r < 1e-9 ? [[near[0], 0]] : [[Math.atan2(-w[1], -w[0]), b], [Math.atan2(w[1], w[0]), -b]];
     const dist = v => Math.abs(wrapPi(v[0] - near[0])) + Math.abs(v[1] - near[1]);
     return cands.reduce((best, v) => (dist(v) < dist(best) ? v : best));
   }
@@ -384,7 +385,7 @@
     } else {
       const u = keyDir(frameFrom(v));
       // Gefälle des Fehlers: ∇ = ∓2·Mo·u/n, davon nur der Teil senkrecht zu u (entlang der Kugel)
-      let g = scale(Mo.map(row => dot(row, u)), -2);
+      let g = scale(Mo.map(row => dot(row, u)), 2);
       g = sub(g, scale(u, dot(g, u)));
       const gl = len(g);
       let d = u;
@@ -594,7 +595,7 @@
     return { main, strips };
   }
   const colors = c => [c.teal, c.orange, c.gold];
-  const errorColor = c => (state.dim === 2 ? c.orange : c.red);
+  const errorColor = c => (state.dim === 2 ? c.orange : c.gold);
   const DASH = { alpha: 0.6, dash: [10, 7] };
   // Markierte Punkte: der per Klick ausgewählte (bleibt) und der unter der Maus bzw. der, der gerade gezogen wird
   const active = () => (drag && drag.moved && (drag.type === "point" || drag.type === "cloud") ? drag.idx : hover);
@@ -710,6 +711,27 @@
       const s = P3(scale(e, 1.08));
       K.label(S, name, s[0], s[1], c.muted, { size: 13, align: "center" });
     });
+    // Ebene aus b₁ und b₂ durch den Ursprung der Basis
+    {
+      const R = 4.5;
+      const corner = (a, t) => P3(add(m, add(scale(B[0], a * R), scale(B[1], t * R))));
+      const quadPts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+      ctx.beginPath();
+      quadPts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
+      ctx.closePath();
+      ctx.fillStyle = c.teal;
+      ctx.globalAlpha = 0.1;
+      ctx.fill();
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = c.teal;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      for (let t = -2; t <= 2; t += 1) {
+        K.line(S, corner(-1, t / 3), corner(1, t / 3), c.teal, 1, { alpha: 0.2 });
+        K.line(S, corner(t / 3, -1), corner(t / 3, 1), c.teal, 1, { alpha: 0.2 });
+      }
+    }
     // Alle drei Hauptrichtungen als gestrichelte Geraden durch den Ursprung der Basis
     [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
     // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
