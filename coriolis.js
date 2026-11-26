@@ -687,23 +687,96 @@
   const FR = 0.095;                     // Rumpfradius
   const NOSE_Y = 0.88;
   const TAIL_Y = -0.92;
+  // Glatte, monotone Interpolation durch Stützpunkte (Fritsch–Carlson), für die Umrisse der Nase
+  function pchip(xs, ys) {
+    const n = xs.length;
+    const h = xs.slice(1).map((v, i) => v - xs[i]);
+    const d = h.map((hi, i) => (ys[i + 1] - ys[i]) / hi);
+    const m = xs.map((_, i) => {
+      if (i === 0) return d[0];
+      if (i === n - 1) return d[n - 2];
+      return d[i - 1] * d[i] <= 0 ? 0 : (3 * (h[i - 1] + h[i])) / ((2 * h[i] + h[i - 1]) / d[i - 1] + (h[i] + 2 * h[i - 1]) / d[i]);
+    });
+    return xv => {
+      let i = 0;
+      while (i < n - 2 && xv > xs[i + 1]) i += 1;
+      const t = K.clamp((xv - xs[i]) / h[i], 0, 1);
+      const t2 = t * t;
+      const t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h[i] * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h[i] * m[i + 1];
+    };
+  }
+  // Nase wie bei einem Airliner: Spitze tief, Oberseite steigt erst flach (Radom), dann steil (Frontscheibe),
+  // dann das Dach; Unterseite gleichmässig gerundet. s = Abstand von der Spitze.
+  const LN = 0.32;
+  const noseTop = pchip([0, 0.005, 0.02, 0.06, 0.11, 0.16, 0.21, 0.27, LN], [-0.03, -0.016, 0, 0.018, 0.036, 0.062, 0.08, 0.091, FR]);
+  const noseBot = pchip([0, 0.005, 0.02, 0.06, 0.12, 0.2, LN], [-0.03, -0.043, -0.058, -0.075, -0.087, -0.093, -FR]);
+  const TAIL0 = -0.4;
+  // Querschnitt an der Stelle y: Kreis mit Radius r um die Höhe c
+  function profileAt(y) {
+    if (y > NOSE_Y - LN) {
+      const sv = Math.max(0, NOSE_Y - y);
+      const tp = noseTop(sv);
+      const bt = noseBot(sv);
+      return { r: Math.max(0, (tp - bt) / 2), c: (tp + bt) / 2 };
+    }
+    if (y < TAIL0) {
+      // Heck: verjüngt und nach oben gezogen (oben fast gerade, unten steil)
+      const q = (TAIL0 - y) / (TAIL0 - TAIL_Y);
+      return { r: FR * (1 - 0.8 * Math.pow(q, 1.35)), c: 0.058 * Math.pow(q, 1.6) };
+    }
+    return { r: FR, c: 0 };
+  }
   const fuselageStations = (() => {
-    const st = [];
-    // Nase: Ellipsoid, leicht nach unten gezogen
-    const LN = 0.27;
-    for (let i = 0; i <= 26; i += 1) {
-      const q = (1 - Math.cos((Math.PI * i) / 26)) / 2;           // 0 = Spitze, 1 = Ende der Nase
-      st.push({ y: NOSE_Y - q * LN, r: FR * Math.pow(1 - Math.pow(1 - q, 2.15), 1 / 2.15), c: -0.013 * (1 - q) ** 2 });
-    }
-    // zylindrischer Teil
-    for (let y = NOSE_Y - LN - 0.06; y > -0.4; y -= 0.06) st.push({ y, r: FR, c: 0 });
-    // Heck: verjüngt und nach oben gezogen (oben fast gerade, unten steil)
-    for (let i = 0; i <= 24; i += 1) {
-      const q = i / 24;
-      st.push({ y: -0.4 - q * (-0.4 - TAIL_Y), r: FR * (1 - 0.8 * Math.pow(q, 1.35)), c: 0.058 * Math.pow(q, 1.6) });
-    }
-    return st.sort((a, b) => a.y - b.y);
+    const ys = [];
+    for (let i = 0; i <= 40; i += 1) ys.push(NOSE_Y - LN * (1 - Math.cos((Math.PI * i) / 80)));   // dicht an der Spitze
+    for (let y = NOSE_Y - LN - 0.06; y > TAIL0; y -= 0.06) ys.push(y);
+    for (let i = 0; i <= 24; i += 1) ys.push(TAIL0 - (i / 24) * (TAIL0 - TAIL_Y));
+    return ys.sort((u, v) => u - v).map(y => ({ y, ...profileAt(y) }));
   })();
+
+  // Cockpitscheiben, Punkt für Punkt im Raum festgelegt: Für jeden Bildpunkt der Rumpfbemalung wird der Punkt
+  // auf dem Rumpf berechnet. Glas ist, was zwischen zwei Höhen liegt (Unterkante waagrecht, darum von vorne gerade)
+  // und vor der schrägen Hinterkante; ausgespart werden die Pfosten: Mittelpfosten, Pfosten zwischen Front- und
+  // Seitenscheibe, schräger Pfosten zwischen den beiden Seitenfenstern. Ränder weich (Kantenglättung).
+  function paintCockpit(x, W, H) {
+    const Y0 = 0.6;
+    const Y1 = NOSE_Y;
+    const px0 = Math.floor(((Y0 - TAIL_Y) / (NOSE_Y - TAIL_Y)) * W);
+    const px1 = Math.ceil(((Y1 - TAIL_Y) / (NOSE_Y - TAIL_Y)) * W);
+    const img = x.getImageData(px0, 0, px1 - px0, H);
+    const AA = 0.0007;                                        // Breite der weichen Kante (Szeneneinheiten)
+    const soft = dist => K.clamp(dist / AA + 0.5, 0, 1);      // dist > 0: innen
+    const ZS = 0.023;                                         // Unterkante
+    const ZT = 0.06;                                          // Oberkante
+    const yRear = z => 0.668 - 0.35 * (z - ZS);               // Hinterkante, oben weiter hinten
+    const yPost = z => 0.714 - 0.35 * (z - ZS);               // Pfosten zwischen den Seitenfenstern
+    for (let i = 0; i < img.width; i += 1) {
+      const y = TAIL_Y + ((px0 + i + 0.5) / W) * (NOSE_Y - TAIL_Y);
+      const { r, c } = profileAt(y);
+      if (r <= 0) continue;
+      for (let j = 0; j < H; j += 1) {
+        const phi = ((j + 0.5) / H) * Math.PI * 2;
+        const cp = Math.cos(phi);
+        if (cp <= 0) continue;
+        const z = c + r * cp;
+        const ax = r * Math.abs(Math.sin(phi));
+        const deg = (Math.acos(cp) * 180) / Math.PI;           // 0° oben … 90° seitlich
+        let a = Math.min(soft(z - ZS), soft(ZT - z), soft(y - yRear(z)));
+        if (a <= 0) continue;
+        a *= 1 - soft(0.0017 - ax);                                          // Mittelpfosten
+        a *= 1 - Math.min(soft(r * ((deg - 37) * Math.PI) / 180), soft(r * ((40 - deg) * Math.PI) / 180));   // Front ↔ Seite
+        if (deg > 40) a *= 1 - Math.min(soft(y - yPost(z)), soft(yPost(z) + 0.0045 - y));               // zwischen den Seitenfenstern
+        if (a <= 0) continue;
+        // Glas: oben etwas heller (Himmel spiegelt sich), unten dunkel
+        const k = K.clamp((z - ZS) / (ZT - ZS), 0, 1);
+        const g = [24 + 34 * k, 34 + 40 * k, 46 + 46 * k];
+        const o = (j * img.width + i) * 4;
+        for (let q = 0; q < 3; q += 1) img.data[o + q] = img.data[o + q] * (1 - a) + g[q] * a;
+      }
+    }
+    x.putImageData(img, px0, 0);
+  }
 
   // Bemalung des Rumpfs: Fenster, Cockpitscheiben, Türen, Zierlinie, grauer Bauch.
   // Leinwand: x entlang der Länge (Heck → Nase), y rund herum (0° = oben, 90° = rechts, 270° = links).
@@ -763,19 +836,8 @@
       door(-0.5, 44, 58, 104);
       door(0.04, 22, 68, 90);
       door(0.10, 22, 68, 90);
-      // Cockpitscheiben: Frontscheibe, Seitenscheibe und kleines hinteres Fenster pro Seite (y = Länge, Grad = Winkel)
-      x.fillStyle = "#1c2733";
-      [
-        [[0.772, 16], [0.758, 46], [0.73, 48], [0.742, 18]],
-        [[0.754, 50], [0.738, 74], [0.712, 76], [0.724, 52]],
-        [[0.707, 56], [0.699, 74], [0.683, 75], [0.689, 57]]
-      ].forEach(pane => {
-        x.beginPath();
-        pane.forEach(([y, d], i) => (i ? x.lineTo(X(y), Y(d)) : x.moveTo(X(y), Y(d))));
-        x.closePath();
-        x.fill();
-      });
     });
+    paintCockpit(x, W, H);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.flipY = false;
