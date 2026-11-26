@@ -12,7 +12,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | PCA: Hauptrichtungen | Punktwolke in 2D oder 3D, Richtungen per Winkel, Fehler minimieren Schritt für Schritt |
-| Basiswechsel – Drehende Systeme | Erde mit geneigter Achse und mitdrehender Basis; Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, 1st oder 3rd POV) |
+| Basiswechsel – Drehende Systeme | Drei Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; die Erde aus dem Weltraum mit Ω, v und Coriolis-Beschleunigung; ein Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (3D, 1st oder 3rd POV) |
 
 ## Starten
 
@@ -56,6 +56,7 @@ pca.js              PCA: Hauptrichtungen
 coriolis.js         Basiswechsel – Drehende Systeme (Coriolis)
 vendor/three/       three.js r164 (MIT-Lizenz) für die 3D-Ansicht, siehe vendor/three/README.md
 vendor/fonts/       Schrift Inter (SIL Open Font License, siehe OFL-Inter.txt)
+vendor/coastline/   Küstenlinien von Natural Earth (gemeinfrei) für die Weltraum-Ansicht
 ```
 
 ## Lizenz
@@ -63,3 +64,5 @@ vendor/fonts/       Schrift Inter (SIL Open Font License, siehe OFL-Inter.txt)
 MIT-Lizenz, © 2026 Martin Maligec, siehe [LICENSE](LICENSE). Der Code darf frei heruntergeladen, verwendet, verändert und weitergegeben werden, solange der Lizenzhinweis erhalten bleibt.
 
 three.js im Ordner `vendor/three/` steht unter der MIT-Lizenz der Three.js Authors.
+
+Die Küstenlinien in `vendor/coastline/` stammen von Natural Earth und sind gemeinfrei.

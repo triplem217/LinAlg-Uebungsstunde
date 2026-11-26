@@ -1924,6 +1924,7 @@
           <h2>Basiswechsel – Drehende Systeme</h2>
           <div class="lk-segment cor-pages" role="group" aria-label="Seite">
             <button class="quiet-btn" type="button" data-cor-page="globe" aria-pressed="true">Globales Koordinatensystem</button>
+            <button class="quiet-btn" type="button" data-cor-page="space" aria-pressed="false">Aus dem Weltraum</button>
             <button class="quiet-btn" type="button" data-cor-page="example" aria-pressed="false">Beispiel</button>
           </div>
           <button class="app-reset" id="cor-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
@@ -1956,7 +1957,7 @@
             </div>
           </section>
           </div>
-          <div class="cor-page" data-cor-page-content="example" hidden>
+          <div class="cor-page" data-cor-page-content="example space" hidden>
           <section class="application-control-section">
             <h3>Flug</h3>
             <div class="cor-time">
@@ -1974,7 +1975,7 @@
             <label class="application-range"><div>Schussrichtung <output id="cor-azO"></output></div><input id="cor-az" type="range" min="0" max="355" step="5" value="0"></label>
           </section>
 
-          <section class="application-control-section">
+          <section class="application-control-section" data-cor-page-content="example">
             <h3>Kamera</h3>
             <div class="lk-segment" role="group" aria-label="Ansicht">
               <button class="quiet-btn" type="button" data-cor-view="cockpit" aria-pressed="false">1st POV</button>
@@ -1982,7 +1983,7 @@
             </div>
           </section>
 
-          <section class="application-control-section">
+          <section class="application-control-section" data-cor-page-content="example">
             <h3>Anzeige</h3>
             <div class="cor-switches">
               <label class="checkbox-line" for="cor-t-hud">Live-Anzeigen<input id="cor-t-hud" data-cor-t="hud" type="checkbox"></label>
@@ -1991,6 +1992,17 @@
               <label class="checkbox-line" for="cor-t-stars">Sternenhimmel<input id="cor-t-stars" data-cor-t="stars" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox"></label>
               <label class="checkbox-line" for="cor-t-target">Ziel und Distanz<input id="cor-t-target" data-cor-t="target" type="checkbox"></label>
+            </div>
+          </section>
+
+          <section class="application-control-section" data-cor-page-content="space">
+            <h3>Anzeige</h3>
+            <div class="cor-switches">
+              <label class="checkbox-line" for="cor-s-omega">Ω und Drehpfeil<input id="cor-s-omega" data-cor-t="omega" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-vel">Geschwindigkeit v<input id="cor-s-vel" data-cor-t="vel" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-acc">Coriolis a<input id="cor-s-acc" data-cor-t="acc" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-mm">Mini-Karte<input id="cor-s-mm" data-cor-t="smm" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-stars">Sternenhimmel<input id="cor-s-stars" data-cor-t="stars" type="checkbox" checked></label>
             </div>
           </section>
           </div>
@@ -2050,7 +2062,8 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-26-5"></script>
+  <script src="./vendor/coastline/ne-110m-coastline.js"></script>
+  <script src="./coriolis.js?v=2026-11-26-7"></script>
   <script>
   (() => {
     "use strict";
