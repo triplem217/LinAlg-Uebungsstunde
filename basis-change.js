@@ -117,8 +117,6 @@
       white-space: nowrap;
     }
     #linlab-app .bs-v { color: var(--violet); }
-    /* v in [v]_ε und [v]_B: aufrecht und fett wie im Bild, nicht kursiv */
-    #linlab-app .bs-vbold { font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-weight: 800; font-style: normal; text-transform: none; }
     #linlab-app .bs-b1 { color: var(--accent); }
     #linlab-app .bs-b2 { color: var(--accent-2); }
     #linlab-app .bs-e { color: var(--muted); }
@@ -232,18 +230,19 @@
     return text.startsWith("−") ? `<mrow><mo>−</mo><mn>${text.slice(1)}</mn></mrow>` : `<mn>${text}</mn>`;
   };
   const mcol = (a, b, cls = "") => `<mrow${cls ? ` class="${cls}"` : ""}><mo>(</mo><mtable><mtr><mtd>${a}</mtd></mtr><mtr><mtd>${b}</mtd></mtr></mtable><mo>)</mo></mrow>`;
-  const coords = name => `<msub><mrow><mo>[</mo><mi mathvariant="normal" class="bs-v bs-vbold">v</mi><mo>]</mo></mrow><mi>${name}</mi></msub>`;
+  // Links normaler Text mit einem fetten v (keine Formelschrift), rechts der Spaltenvektor als Formel
+  const coords = name => `<span class="basis-vname">[<b class="bs-v">v</b>]<sub>${name}</sub></span>`;
 
   function syncReadout() {
     const c = componentsB();
     const v = state.v;
     els.warning.hidden = Boolean(c);
-    els.vecE.innerHTML = `<math display="block"><mrow>${coords("ε")}<mo>=</mo>${mcol(mnum(v[0]), mnum(v[1]))}</mrow></math>`;
+    els.vecE.innerHTML = `${coords("ε")}<math><mrow><mo>=</mo>${mcol(mnum(v[0]), mnum(v[1]))}</mrow></math>`;
     const colB = c
       ? mcol(`<mrow class="bs-b1">${mnum(c[0])}</mrow>`, `<mrow class="bs-b2">${mnum(c[1])}</mrow>`)
       : "<mtext>keine Basis</mtext>";
     els.vecB.hidden = !state.showB;
-    els.vecB.innerHTML = `<math display="block"><mrow>${coords("B")}<mo>=</mo>${colB}</mrow></math>`;
+    els.vecB.innerHTML = `${coords("B")}<math><mrow><mo>=</mo>${colB}</mrow></math>`;
     syncInputs();
   }
 

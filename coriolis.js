@@ -168,19 +168,25 @@
     });
     g.clear();
   }
+  // Beschriftung als Sprite; die Breite passt sich dem Text an, damit nichts abgeschnitten wird (z. B. «23.4°»)
   function txt(s, css, size) {
     const c = document.createElement("canvas");
-    c.width = c.height = 128;
-    const x = c.getContext("2d");
+    const font = `600 60px ${FONT}`;
+    let x = c.getContext("2d");
+    x.font = font;
+    const w = Math.max(128, Math.ceil(x.measureText(s).width) + 28);
+    c.width = w;
+    c.height = 128;
+    x = c.getContext("2d");
     x.fillStyle = css;
-    x.font = `600 60px ${FONT}`;
+    x.font = font;
     x.textAlign = "center";
     x.textBaseline = "middle";
-    x.fillText(s, 64, 66);
+    x.fillText(s, w / 2, 66);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;   // seit three.js r152 nötig, sonst wirkt die Schrift blass
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, fog: false, transparent: true, depthWrite: false }));
-    sp.scale.set(size, size, 1);
+    sp.scale.set((size * w) / 128, size, 1);
     return sp;
   }
   function grid(step, Rc, col) {

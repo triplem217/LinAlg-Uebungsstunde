@@ -1450,8 +1450,12 @@
     }
 
     /* Basiswechsel: Vektor v gross */
-    #linlab-app .basis-vbig { overflow-x: auto; text-align: center; color: var(--ink); }
+    #linlab-app .basis-vbig { display: flex; align-items: center; justify-content: center; gap: 4px; overflow-x: auto; color: var(--ink); }
+    #linlab-app .basis-vbig[hidden] { display: none; }
     #linlab-app .basis-vbig math { font-size: 30px; }
+    #linlab-app .basis-vname { font: 500 30px/1 Inter, ui-sans-serif, system-ui, sans-serif; white-space: nowrap; }
+    #linlab-app .basis-vname b { font-weight: 800; }
+    #linlab-app .basis-vname sub { font-size: 0.55em; vertical-align: -0.35em; line-height: 0; }
     #linlab-app .basis-vbig + .basis-vbig { margin-top: 6px; }
     /* Kompakte Seitenspalte: alles ohne Scrollen sichtbar */
     #linlab-app .basis-side { padding: 14px 16px; gap: 12px; }
@@ -1985,7 +1989,7 @@
 
   <script src="./mass-flow.js?v=2026-10-29-2"></script>
   <script src="./lr-building.js?v=2026-11-19-1"></script>
-  <script src="./basis-change.js?v=2026-11-25-5"></script>
+  <script src="./basis-change.js?v=2026-11-26-1"></script>
   <script>
     function showLinlabStartupHint(detail = "") {
       if (window.__linlabReady || document.querySelector("[data-startup-hint]")) return;
@@ -2033,7 +2037,7 @@
   <script src="./vendor/three/addons/controls/OrbitControls.global.js"></script>
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./pca.js?v=2026-11-19-5"></script>
-  <script src="./coriolis.js?v=2026-11-25-5"></script>
+  <script src="./coriolis.js?v=2026-11-26-1"></script>
   <script>
   (() => {
     "use strict";
