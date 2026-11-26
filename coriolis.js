@@ -645,8 +645,8 @@
     const ox = S / 2;
     const oy = S * 0.88;
     const tp = (g, d) => [ox + g * Math.sin(d) * sc, oy - g * Math.cos(d) * sc];
-    // Im Geschoss: raumfeste Karte, der Flug ist gerade und das Ziel dreht mit der Erde weg.
-    // Von hinten: erdfeste Karte, das Ziel steht still und die Spur am Boden ist gebogen.
+    // 1st POV: raumfeste Karte, nur der gerade Flug; das Ziel dreht mit der Erde weg.
+    // 3rd POV: erdfeste Karte, das Ziel steht still; gerader Flug und gebogene Spur am Boden zusammen.
     const mix = cockpitMix();          // 1: raumfest (1st POV), 0: erdfest (3rd POV)
     const rot = -th * mix;
     x.lineWidth = 1.5 * dpr;
@@ -677,14 +677,27 @@
       x.arc(...tp(D, rot), 4 * dpr, 0, 7);
       x.stroke();
     }
+    // gerader Flug (raumfest): vom Abschuss bis zum Geschoss
     x.strokeStyle = "#F0997B";
     x.beginPath();
-    for (let i = 0; i <= 80; i += 1) {
-      const ti = (t * i) / 80;
-      const q = tp(p.vh * ti, theta(ti, p.k) * (1 - mix));
-      if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
-    }
+    x.moveTo(ox, oy);
+    x.lineTo(c[0], c[1]);
     x.stroke();
+    // gebogene Spur am Boden (erdfest), nur im 3rd POV; sie dreht beim Wechsel mit der Karte
+    if (mix < 0.99) {
+      x.save();
+      x.globalAlpha = 1 - mix;
+      x.setLineDash([3 * dpr, 3 * dpr]);
+      x.lineWidth = 2 * dpr;
+      x.beginPath();
+      for (let i = 0; i <= 80; i += 1) {
+        const ti = (t * i) / 80;
+        const q = tp(p.vh * ti, theta(ti, p.k) + rot);
+        if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
+      }
+      x.stroke();
+      x.restore();
+    }
     x.fillStyle = "#F0997B";
     x.beginPath();
     x.arc(c[0], c[1], 3.5 * dpr, 0, 7);
