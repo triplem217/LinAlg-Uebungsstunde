@@ -12,7 +12,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | Basiswechsel – Fourier | Eine Schwingung als Summe von fünf Sinus-Schwingungen, dazu ihr Spektrum |
-| Basiswechsel – Drehende Systeme | Drei Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; auf der Erde: ein Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (1st oder 3rd POV); aus dem Weltraum: echte Distanzen bis 10000 km mit Drehvektor, v und Coriolis-Kraft F |
+| Basiswechsel – Drehende Systeme | Drei Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; auf der Erde: ein Flugzeug fliegt auf der Bahn eines Artilleriegeschosses raumfest geradeaus (Bild aufs Seitenleitwerk: Datei heck.png neben index.html, nur über einen Server), die Erde dreht sich darunter weg (1st oder 3rd POV); aus dem Weltraum: echte Distanzen bis 10000 km mit Drehvektor, v und Coriolis-Kraft F |
 
 ## Starten
 

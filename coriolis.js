@@ -1,9 +1,9 @@
 (() => {
   "use strict";
 
-  // Coriolis aus Sicht des Geschosses (Artillerie)
-  // Zwei Ansichten: Verfolgerkamera von hinten oder Blick aus dem Geschoss.
-  // Das Geschoss fliegt raumfest geradeaus (Vakuum), die Erde dreht sich darunter um die Senkrechte
+  // Coriolis aus Sicht eines Flugzeugs (Bahn und Zahlen wie bei einem Artilleriegeschoss)
+  // Zwei Ansichten: Verfolgerkamera von hinten oder Blick aus dem Flugzeug.
+  // Das Flugzeug fliegt raumfest geradeaus (Vakuum), die Erde dreht sich darunter um die Senkrechte
   // mit der Winkelgeschwindigkeit Ω·sin(φ). Gezeigt wird nur diese Komponente der Erddrehung.
   // Die Zahlen in der Live-Anzeige sind echt; im Bild sind Erddrehung (×k) und Höhe überhöht.
   // Ursprünglich eine eigenständige Seite (three.js r128 vom CDN), hier auf das lokale three.js r164 umgestellt.
@@ -115,7 +115,7 @@
   let viewBlend = 1;
   const viewFrom = { pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fov: 55 };
   const smooth = x => x * x * (3 - 2 * x);
-  const cockpitShown = () => state.view === "cockpit" && viewBlend >= 0.7;   // Bahn, Geschoss usw. erst kurz vor dem Ankommen ausblenden
+  const cockpitShown = () => state.view === "cockpit" && viewBlend >= 0.7;   // Bahn, Flugzeug usw. erst kurz vor dem Ankommen ausblenden
   const cockpitMix = () => (state.view === "cockpit" ? smooth(viewBlend) : 1 - smooth(viewBlend));
 
   // ---------- Szene ----------
@@ -422,7 +422,7 @@
   // ---------- Seite «Aus dem Weltraum»: Erde von aussen, echte Distanzen ----------
   // Geplant: Grosskreis vom Abschussort in Schussrichtung bis zum Ziel.
   // Tatsächlich: gleiche Geschwindigkeit, aber die Flugrichtung dreht laufend um 2Ω·sin φ (waagrechter Anteil der
-  // Coriolis-Kraft), φ = Breite unter dem Geschoss. Nordhalbkugel nach rechts, Südhalbkugel nach links.
+  // Coriolis-Kraft), φ = Breite unter dem Flugzeug. Nordhalbkugel nach rechts, Südhalbkugel nach links.
   // Für kurze Distanzen ist das genau das Modell der Seite «Auf der Erde».
   const DEG = Math.PI / 180;
   const HOME_LON = 8 * DEG;                 // Abschussort in der Schweiz; der Breitengrad kommt vom Regler
@@ -593,12 +593,100 @@
   let sPitchOff = 0;
   let sDist = 4.4;
 
+  // Flugzeug (fliegt die gleiche ballistische Bahn wie früher das Geschoss).
+  // Modell: +y = Flugrichtung, +z = oben (Seitenleitwerk), +x = rechter Flügel; etwa 1.7 Einheiten lang.
+  // Heckbild: liegt eine Datei heck.png (oder .jpg/.jpeg/.webp) neben index.html, erscheint sie auf beiden Seiten
+  // des Seitenleitwerks. Nur über einen Server (lokal oder GitHub Pages); per Doppelklick sperrt der Browser
+  // Bilder für 3D, dann bleibt das Leitwerk einfarbig.
   const projM = new THREE.Group();
-  projM.add(new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 1, 16), new THREE.MeshBasicMaterial({ color: COL.coral })));
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.5, 16), new THREE.MeshBasicMaterial({ color: 0xfaece7 }));
-  nose.position.y = 0.75;
-  projM.add(nose);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6470, 1.6));
+  const planeSun = new THREE.DirectionalLight(0xffffff, 1.4);
+  planeSun.position.set(0.4, 1, 0.3);
+  scene.add(planeSun);
+  const planeMat = color => new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
+  const FIN_COL = 0xf0997b;
+  // flache Form aus Punkten (u, v); map legt fest, wie (u, v) im Modell liegt
+  function flat(points, map, mat) {
+    const shape = new THREE.Shape(points.map(([u, v]) => new THREE.Vector2(u, v)));
+    const g = new THREE.ShapeGeometry(shape);
+    g.applyMatrix4(map);
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, mat);
+  }
+  const IN_XY = new THREE.Matrix4();                                           // Flügel: (u, v) → (x, y)
+  const IN_YZ = new THREE.Matrix4().set(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1);   // Leitwerk: (u, v) → (y, z)
+  (() => {
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.2, 20), planeMat(0xf4f6f7));
+    projM.add(body);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), planeMat(0xf4f6f7));
+    nose.scale.y = 2.2;
+    nose.position.y = 0.6;
+    projM.add(nose);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.38, 20), planeMat(0xf4f6f7));
+    tail.rotation.x = Math.PI;
+    tail.position.y = -0.79;
+    projM.add(tail);
+    const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), planeMat(0x2b4d6b));
+    cockpit.scale.set(1.3, 1.6, 0.7);
+    cockpit.position.set(0, 0.72, 0.075);
+    projM.add(cockpit);
+    const wing = [[0, 0.22], [0.78, -0.12], [0.78, -0.24], [0, -0.14]];
+    const mirror = pts => pts.map(([u, v]) => [-u, v]).reverse();
+    projM.add(flat(wing, IN_XY, planeMat(0xc4ccd2)), flat(mirror(wing), IN_XY, planeMat(0xc4ccd2)));
+    const stab = [[0, -0.62], [0.3, -0.8], [0.3, -0.88], [0, -0.84]];
+    projM.add(flat(stab, IN_XY, planeMat(0xc4ccd2)), flat(mirror(stab), IN_XY, planeMat(0xc4ccd2)));
+  })();
+  // Seitenleitwerk (u = vorwärts, v = oben)
+  const FIN = [[-0.5, 0.06], [-0.78, 0.5], [-0.93, 0.5], [-0.9, 0.06]];
+  const fin = flat(FIN, IN_YZ, planeMat(FIN_COL));
+  projM.add(fin);
   inert.add(projM);
+  // Bild auf beide Seiten des Leitwerks, jeweils lesbar (links gespiegelt), eingepasst ohne Verzerrung
+  (function loadTailImage(names) {
+    if (!names.length) return;
+    const img = new Image();
+    img.onload = () => {
+      const us = FIN.map(q => q[0]);
+      const vs = FIN.map(q => q[1]);
+      const u0 = Math.min(...us);
+      const u1 = Math.max(...us);
+      const v0 = Math.min(...vs);
+      const v1 = Math.max(...vs);
+      const c = document.createElement("canvas");
+      c.height = 256;
+      c.width = Math.round(256 * (u1 - u0) / (v1 - v0));
+      const x = c.getContext("2d");
+      x.fillStyle = "#f0997b";
+      x.fillRect(0, 0, c.width, c.height);
+      const sc = Math.min(c.width / img.width, c.height / img.height) * 0.92;
+      const w = img.width * sc;
+      const h = img.height * sc;
+      x.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+      try {
+        x.getImageData(0, 0, 1, 1);   // per Doppelklick (file://) ist das Bild gesperrt: dann ohne Bild
+      } catch (_) {
+        return;
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      [1, -1].forEach(side => {
+        const g = new THREE.ShapeGeometry(new THREE.Shape(FIN.map(([u, v]) => new THREE.Vector2(u, v))));
+        const uv = g.attributes.uv;
+        const pos = g.attributes.position;
+        for (let i = 0; i < uv.count; i += 1) {
+          // Blick von rechts (+x): vorne ist rechts im Bild; von links umgekehrt
+          const fu = (pos.getX(i) - u0) / (u1 - u0);
+          uv.setXY(i, side > 0 ? fu : 1 - fu, (pos.getY(i) - v0) / (v1 - v0));
+        }
+        g.applyMatrix4(IN_YZ);
+        g.translate(side * 0.004, 0, 0);
+        const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex, side: side > 0 ? THREE.FrontSide : THREE.BackSide }));
+        projM.add(m);
+      });
+    };
+    img.onerror = () => loadTailImage(names.slice(1));
+    img.src = `./${names[0]}`;
+  })(["heck.png", "heck.jpg", "heck.jpeg", "heck.webp"]);
 
   // Distanz zum Ziel als flaches Band auf dem Boden (dicker als eine Linie, am Beamer gut sichtbar)
   const distG = new THREE.BufferGeometry();
@@ -737,7 +825,7 @@
     const cockpit = cockpitShown();
     iS.visible = state.vis.compass;                  // Flugzeugkompass (raumfest)
     if (earthCompass) earthCompass.visible = state.vis.earthCompass;
-    if (launchPad) launchPad.visible = !cockpit;      // im Geschoss sässe man direkt über der Abschussplatte
+    if (launchPad) launchPad.visible = !cockpit;      // im Flugzeug sässe man direkt über der Abschussplatte
     stars.visible = state.vis.stars;
     const globe = state.page === "globe";
     const space = state.page === "space";
@@ -752,7 +840,7 @@
     globeGrid.visible = state.globe.grid;
     if (state.page !== "globe") hideTip();
     projM.visible = !cockpit;
-    if (fullPath) fullPath.visible = !cockpit;      // im Geschoss: keine Bahnkurve, nur die Kreise am Boden
+    if (fullPath) fullPath.visible = !cockpit;      // im Flugzeug: keine Bahnkurve, nur die Kreise am Boden
     if (targetLine) targetLine.visible = !cockpit;
     if (dropLine) dropLine.visible = !cockpit;
     if (trail) trail.visible = !cockpit;
@@ -799,7 +887,7 @@
     syncView();
   }
 
-  // Echte Distanz vom Geschoss (am Boden) zum erdfesten Ziel, ohne Überhöhung
+  // Echte Distanz vom Flugzeug (am Boden) zum erdfesten Ziel, ohne Überhöhung
   function realDistance(t) {
     const s = p.vh * t;
     const th = theta(t, 1);
@@ -864,7 +952,7 @@
       x.arc(...tp(D, rot), 4 * dpr, 0, 7);
       x.stroke();
     }
-    // gerader Flug (raumfest): vom Abschuss bis zum Geschoss
+    // gerader Flug (raumfest): vom Abschuss bis zum Flugzeug
     x.strokeStyle = "#F0997B";
     x.beginPath();
     x.moveTo(ox, oy);
@@ -931,11 +1019,14 @@
     [landRing, targetRing, targetPost].forEach(o => {
       if (!o) return;
       o.getWorldPosition(tmpV);
-      // Etwa so gross wie das Geschoss im Bild, egal wie weit weg
+      // Etwa so gross wie das Flugzeug im Bild, egal wie weit weg
       o.scale.setScalar(K.clamp(tmpV.distanceTo(cam.position) / 45, 0.005, 12));
     });
   }
 
+  const tmpR = new THREE.Vector3();
+  const tmpU = new THREE.Vector3();
+  const tmpM = new THREE.Matrix4();
   function draw() {
     const t = tau * p.T;
     const th = theta(t, p.k);
@@ -945,7 +1036,15 @@
     const a = pos(Math.max(0, t - e));
     const v = pos(Math.min(p.T, t + e)).sub(a);
     projM.position.copy(P0);
-    if (v.lengthSq() > 0) projM.quaternion.setFromUnitVectors(Y, v.normalize());
+    // Nase in Flugrichtung, Leitwerk nach oben (keine Rolle)
+    if (v.lengthSq() > 0) {
+      const f = v.normalize();
+      const r = tmpR.crossVectors(f, Y);
+      if (r.lengthSq() < 1e-8) r.set(1, 0, 0);
+      r.normalize();
+      const u = tmpU.crossVectors(r, f);
+      projM.quaternion.setFromRotationMatrix(tmpM.makeBasis(r, f, u));
+    }
     projM.scale.setScalar(Math.max(1, dist / 16));
     projM.visible = !cockpitShown() && tau < 1;   // nach dem Aufschlag frei für Kreise und Distanz
     const n = Math.max(2, Math.floor(tau * N) + 1);
@@ -955,8 +1054,8 @@
     dropG.attributes.position.array.set([P0.x, P0.y, P0.z, gb.x, gb.y, gb.z]);
     dropG.attributes.position.needsUpdate = true;
     if (state.view === "cockpit") {
-      // Im Geschoss: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
-      // obwohl das Geschoss geradeaus fliegt. Damit beide Kreise im Bild bleiben, schwenkt der Blick nur so
+      // Im Flugzeug: Blick auf den raumfesten Aufschlagpunkt. Das erdfeste Ziel driftet seitlich weg,
+      // obwohl das Flugzeug geradeaus fliegt. Damit beide Kreise im Bild bleiben, schwenkt der Blick nur so
       // weit zum Ziel hin wie nötig. Reicht das nicht mehr, bleibt die Kamera zurück und schwebt hinter
       // den Kreisen. Alles hängt nur von der Zeit ab, darum funktioniert auch das Zurückspulen.
       if (cam.fov !== fov) { cam.fov = fov; cam.updateProjectionMatrix(); }
@@ -976,7 +1075,7 @@
       const angle = Math.min(Math.atan(mx * tanH * cam.aspect), Math.atan(my * tanH));
       const back = new THREE.Vector3(-Math.sin(p.A), 0, Math.cos(p.A)).multiplyScalar(Math.cos(0.7)).add(new THREE.Vector3(0, Math.sin(0.7), 0));
       const hover = mid.clone().addScaledVector(back, Math.max(1.5 * HOVER_MIN, (1.15 * land.distanceTo(goal)) / 2 / Math.tan(angle)));
-      // 1. Wo steht die Kamera? Im Geschoss oder, falls nötig, so wenig wie möglich Richtung Schwebepunkt zurück.
+      // 1. Wo steht die Kamera? Im Flugzeug oder, falls nötig, so wenig wie möglich Richtung Schwebepunkt zurück.
       let from = P0;
       if (!fits(P0, 0.5)) {
         let lo = 0;
