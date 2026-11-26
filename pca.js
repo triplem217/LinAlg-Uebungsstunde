@@ -3,13 +3,13 @@
 
   // PCA: Hauptrichtungen einer Punktwolke.
   // Die Richtungen b₁, b₂ (, b₃) bilden immer eine Orthonormalbasis und werden nur über Winkel eingestellt.
-  // Koordinaten eines Punkts: cₖ = bₖ · (x − m), m = Schwerpunkt.
-  // Fehler = Summe der Quadrate in den weggelassenen Richtungen
-  //   2D: b₂ · 3D Gerade: b₂ und b₃ · 3D Ebene: b₃.
+  // Koordinaten eines Punkts: cₖ = bₖ · (x − o), o = Ursprung der Basis.
+  // Fehler (MSE) = mittlerer quadratischer Abstand zur Geraden entlang b₁, in 2D und 3D
+  //   (Summe der Quadrate in den Richtungen b₂ und b₃).
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
   // «Ausreisser» setzt eine enge Wolke (Anzahl per Regler) dorthin, wo sie die Hauptrichtung am stärksten verdreht.
   // Die Basis hat einen eigenen Ursprung o: bei einer neuen Wolke im Schwerpunkt, danach verschiebt ihn das Training
-  // (senkrecht zur Geraden bzw. Ebene), unabhängig vom festen Koordinatensystem x, y (, z).
+  // (senkrecht zur Geraden), unabhängig vom festen Koordinatensystem x, y (, z).
   // Bei einer neuen Wolke sind die Streifen unten leer. «Schritt» zeigt vor dem ersten Schritt eine Einführung
   // zum Durchklicken, Komponente um Komponente: Lote auf die Gerade bₖ, dann Flug in den Streifen.
   // «Train» überspringt sie: die Streifen werden von links nach rechts eingeblendet, dann wird trainiert.
@@ -45,7 +45,7 @@
 
   // ---------- Zufallswolken ----------
   // Wirklich zufällig: Richtung und Streuung jeder Achse werden ausgewürfelt (0.3 bis 2.0),
-  // unabhängig davon, ob auf eine Gerade oder eine Ebene reduziert wird. Die Wolke kann also
+  // unabhängig von der gewählten Form. Die Wolke kann also
   // länglich, flach oder fast rund sein, und der kleinste Fehler kann auch gross sein.
   const randomSpread = () => 0.3 + Math.random() * 1.7;
   const between = (lo, hi) => lo + Math.random() * (hi - lo);
@@ -91,7 +91,7 @@
     const points2 = cloud2(40);
     const points3 = cloud3(40);
     return {
-      dim: 2, target: "line", count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
+      dim: 2, count: 40, shape: "random", theta: 20, alpha: 30, beta: 25, errors: true,
       yaw: 0.7, pitch: 0.35, points2, points3, oc2: null, oc3: null, outCount: 10,
       o2: meanOf(points2, 2), o3: meanOf(points3, 3)   // Ursprung der Basis, anfangs im Schwerpunkt
     };
@@ -106,7 +106,6 @@
     const s = saved.load();
     if (!s) return;
     state.dim = s.dim === 3 ? 3 : 2;
-    state.target = K.oneOf(s.target, ["line", "plane"], state.target);
     state.count = Math.round(K.num(s.count, 5, 200, state.count));
     state.theta = K.num(s.theta, 0, 180, state.theta);
     state.alpha = K.num(s.alpha, 0, 360, state.alpha);
@@ -135,7 +134,7 @@
   const isOut = i => Boolean(cloud()) && i >= own().length;
   const origin = () => (state.dim === 2 ? state.o2 : state.o3);
   const setOrigin = o => { if (state.dim === 2) state.o2 = o; else state.o3 = o; };
-  const keep = () => (state.dim === 2 || state.target === "line" ? 1 : 2);
+  const keep = () => 1;   // reduziert wird immer auf die Gerade entlang b₁
   const params = () => (state.dim === 2 ? [state.theta * DEG] : [state.alpha * DEG, state.beta * DEG]);
   function frameFrom(v) {
     if (state.dim === 2) {
@@ -228,7 +227,7 @@
     const q = sub(m, o);
     return M.map((row, i) => row.map((v, j) => v + P.length * q[i] * q[j]));
   }
-  // Fehler (MSE): mittlerer quadratischer Abstand der Punkte zur Geraden bzw. Ebene durch o
+  // Fehler (MSE): mittlerer quadratischer Abstand der Punkte zur Geraden durch o entlang b₁
   function errorWith(Mo, B) {
     const n = data().P.length;
     return n ? B.slice(keep()).reduce((s, b) => s + quad(Mo, b), 0) / n : 0;
@@ -247,7 +246,7 @@
   }
 
   // ---------- Ausreisserwolke ----------
-  // Ihr Mittelpunkt kommt dorthin, wo sie die beste Gerade (bzw. die Normale der besten Ebene) am stärksten
+  // Ihr Mittelpunkt kommt dorthin, wo sie die beste Gerade am stärksten
   // verdreht; unter gleich starken Orten der nächste beim Schwerpunkt.
   const CLOUD_SD = 0.35;
   const cloudOffsets = (k, d) => Array.from({ length: k }, () => Array.from({ length: d }, () => round2(randn() * CLOUD_SD)));
@@ -258,8 +257,7 @@
     const m = meanOf(P, d);
     const M = scatter(P, m);
     const w = (P.length * k) / (P.length + k);   // k Punkte bei x: Streumatrix + nk/(n+k) (x − m)(x − m)ᵀ
-    const pick = d === 3 && state.target === "plane" ? 2 : 0;
-    const ref = eigen(M)[pick].vector;
+    const ref = eigen(M)[0].vector;
     const candidates = [];
     if (d === 2) {
       for (let x = -4; x <= 4; x += 0.5) for (let y = -4; y <= 4; y += 0.5) candidates.push([x, y]);
@@ -276,7 +274,7 @@
       const q = sub(x, m);
       if (len(q) < 2.5) return null;
       const M2 = M.map((row, i) => row.map((v, j) => v + w * q[i] * q[j]));
-      return { x, turn: 1 - Math.abs(dot(eigen(M2)[pick].vector, ref)), dist: len(q) };
+      return { x, turn: 1 - Math.abs(dot(eigen(M2)[0].vector, ref)), dist: len(q) };
     }).filter(Boolean);
     if (!scored.length) return candidates[0].map(round2);
     const top = Math.max(...scored.map(o => o.turn));
@@ -332,29 +330,22 @@
   // Ein Schritt: Richtung des steilsten Abstiegs bestimmen, entlang dieser Richtung das Minimum suchen
   // und davon 70 % gehen. So bleiben mehrere sichtbare Schritte, und die Suche kommt sicher ans Ziel.
   // 2D: auf dem Winkel θ.
-  // 3D: direkt auf der Kugel für die entscheidende Richtung u (Gerade: b₁, Ebene: Normale b₃).
+  // 3D: direkt auf der Kugel für die Richtung u = b₁.
   //     Über die Winkel α, β hätte die Suche bei β = ±90° einen toten Punkt: dort bewirkt α nichts,
   //     und über den Pol hinaus geht es nicht. Danach werden α und β aus u zurückgerechnet.
-  const keyDir = B => (state.target === "line" ? B[0] : B[2]);
+  const keyDir = B => B[0];
   function keyError(u, Mo) {
     const n = data().P.length;
     if (!n) return 0;
     const tr = Mo.reduce((s, r, i) => s + r[i], 0);
-    return (state.target === "line" ? tr - quad(Mo, u) : quad(Mo, u)) / n;
+    return (tr - quad(Mo, u)) / n;
   }
   const wrapPi = a => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
-  // Winkel (α, β), deren entscheidende Richtung ±u ist; von den Möglichkeiten die, die am nächsten bei `near` liegt
+  // Winkel (α, β) mit b₁ = ±u; von den zwei Möglichkeiten die, die näher bei `near` liegt
   function paramsFromKey(u, near) {
-    const cands = [];
-    [u, scale(u, -1)].forEach(w => {
+    const cands = [u, scale(u, -1)].map(w => {
       const r = Math.hypot(w[0], w[1]);
-      if (state.target === "line") {
-        cands.push([r < 1e-9 ? near[0] : Math.atan2(w[1], w[0]), Math.asin(K.clamp(w[2], -1, 1))]);
-      } else if (w[2] >= 0) {
-        const b = Math.acos(K.clamp(w[2], -1, 1));
-        if (r < 1e-9) cands.push([near[0], 0]);
-        else cands.push([Math.atan2(-w[1], -w[0]), b], [Math.atan2(w[1], w[0]), -b]);
-      }
+      return [r < 1e-9 ? near[0] : Math.atan2(w[1], w[0]), Math.asin(K.clamp(w[2], -1, 1))];
     });
     const dist = v => Math.abs(wrapPi(v[0] - near[0])) + Math.abs(v[1] - near[1]);
     return cands.reduce((best, v) => (dist(v) < dist(best) ? v : best));
@@ -362,7 +353,7 @@
   // Punkt auf dem Grosskreis durch u in Richtung d, Winkel t
   const geo = (u, d, t) => add(scale(u, Math.cos(t)), scale(d, Math.sin(t)));
   // Ein Schritt dreht die Basis (wie bisher) und verschiebt danach ihren Ursprung o senkrecht zur Geraden
-  // bzw. Ebene in Richtung Schwerpunkt, ebenfalls 70 % des Wegs. Längs der Geraden/Ebene ändert eine
+  // in Richtung Schwerpunkt, ebenfalls 70 % des Wegs. Längs der Geraden ändert eine
   // Verschiebung den Fehler nicht, dort bleibt o.
   function doStep() {
     if (stepAnim) return;
@@ -393,7 +384,7 @@
     } else {
       const u = keyDir(frameFrom(v));
       // Gefälle des Fehlers: ∇ = ∓2·Mo·u/n, davon nur der Teil senkrecht zu u (entlang der Kugel)
-      let g = scale(Mo.map(row => dot(row, u)), state.target === "line" ? -2 : 2);
+      let g = scale(Mo.map(row => dot(row, u)), -2);
       g = sub(g, scale(u, dot(g, u)));
       const gl = len(g);
       let d = u;
@@ -422,8 +413,6 @@
   // ---------- Bedienelemente ----------
   const els = {
     dim: [...root.querySelectorAll("[data-pca-dim]")],
-    target: [...root.querySelectorAll("[data-pca-target]")],
-    targetGroup: root.querySelector("#pca-target-group"),
     angleHost: root.querySelector("#pca-angle-host"),
     countHost: root.querySelector("#pca-count-host"),
     step: root.querySelector("#pca-step"),
@@ -481,8 +470,6 @@
 
   function syncControls() {
     els.dim.forEach(btn => btn.setAttribute("aria-pressed", String(Number(btn.dataset.pcaDim) === state.dim)));
-    els.target.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.pcaTarget === state.target)));
-    els.targetGroup.hidden = state.dim !== 3;
     els.clear.hidden = state.dim !== 2;
     els.shape.forEach(btn => {
       btn.setAttribute("aria-pressed", String(btn.dataset.pcaShape === state.shape));
@@ -607,7 +594,7 @@
     return { main, strips };
   }
   const colors = c => [c.teal, c.orange, c.gold];
-  const errorColor = c => (state.dim === 2 ? c.orange : state.target === "line" ? c.red : c.gold);
+  const errorColor = c => (state.dim === 2 ? c.orange : c.red);
   const DASH = { alpha: 0.6, dash: [10, 7] };
   // Markierte Punkte: der per Klick ausgewählte (bleibt) und der unter der Maus bzw. der, der gerade gezogen wird
   const active = () => (drag && drag.moved && (drag.type === "point" || drag.type === "cloud") ? drag.idx : hover);
@@ -723,26 +710,6 @@
       const s = P3(scale(e, 1.08));
       K.label(S, name, s[0], s[1], c.muted, { size: 13, align: "center" });
     });
-    if (state.target === "plane") {
-      const R = 4.5;
-      const corner = (s, t) => P3(add(m, add(scale(B[0], s * R), scale(B[1], t * R))));
-      const quadPts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
-      ctx.beginPath();
-      quadPts.forEach((q, i) => (i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])));
-      ctx.closePath();
-      ctx.fillStyle = c.teal;
-      ctx.globalAlpha = 0.1;
-      ctx.fill();
-      ctx.globalAlpha = 0.45;
-      ctx.strokeStyle = c.teal;
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-      for (let t = -2; t <= 2; t += 1) {
-        K.line(S, corner(-1, t / 3), corner(1, t / 3), c.teal, 1, { alpha: 0.2 });
-        K.line(S, corner(t / 3, -1), corner(t / 3, 1), c.teal, 1, { alpha: 0.2 });
-      }
-    }
     // Alle drei Hauptrichtungen als gestrichelte Geraden durch den Ursprung der Basis
     [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
     // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
@@ -1072,12 +1039,6 @@
     buildAngleSliders();
     changed();
   }));
-  els.target.forEach(btn => btn.addEventListener("click", () => {
-    if (state.target === btn.dataset.pcaTarget) return;
-    state.target = btn.dataset.pcaTarget;
-    resetSearch();
-    changed();
-  }));
   // «Schritt»: vor dem ersten Schritt zuerst die Einführung zum Durchklicken; währenddessen heisst er «Weiter ›»
   els.step.addEventListener("click", () => {
     if (intro) { advanceIntro(); return; }
@@ -1176,7 +1137,7 @@
     stopIntro();
     setTrain(!running);
   });
-  // Jeder andere Knopf (Form, Raum, Gerade/Ebene, Schritt, Punkte, Ausreisser, Zurücksetzen) beendet das Training
+  // Jeder andere Knopf (Form, Raum, Schritt, Punkte, Zurücksetzen) beendet das Training
   // und bricht die Einführung ab
   panel.addEventListener("click", event => {
     const btn = event.target.closest("button");
