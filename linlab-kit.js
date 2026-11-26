@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  // Gemeinsame Bausteine für die Anwendungen «Transformer: Q, K, V» und «PCA»:
+  // Gemeinsame Bausteine für die Anwendungen:
   // Zahlenformat, kleine lineare Algebra, Zeichnen auf dem Canvas, Regler und Stile.
 
   const FONT = 'Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
