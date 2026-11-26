@@ -252,14 +252,15 @@
     return m;
   }
 
-  const stars = (() => {
+  // Sternenhimmel: im Beispiel nur über dem Horizont, beim Globus rundum
+  function makeStars(count, fullSphere) {
     const v = [];
     const c = [];
     let s = 7;
     const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
     const col = new THREE.Color();
-    for (let i = 0; i < 1400; i += 1) {
-      const z = rnd() * 1.1 - 0.1;
+    for (let i = 0; i < count; i += 1) {
+      const z = fullSphere ? rnd() * 2 - 1 : rnd() * 1.1 - 0.1;
       const ph = rnd() * Math.PI * 2;
       const r = Math.sqrt(1 - z * z);
       v.push(r * Math.cos(ph) * 1e5, z * 1e5, r * Math.sin(ph) * 1e5);
@@ -271,14 +272,15 @@
     g.setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
     g.setAttribute("color", new THREE.Float32BufferAttribute(c, 3));
     return new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, fog: false }));
-  })();
+  }
+  const stars = makeStars(1400, false);
   scene.add(stars);
 
   // ---------- Seite «Globales Koordinatensystem»: Erde mit geneigter Achse und erdfester Basis ----------
   const TILT = (23.44 * Math.PI) / 180;
   const gScene = new THREE.Scene();
   const gCam = new THREE.PerspectiveCamera(40, 1, 0.01, 1e6);
-  const gStars = stars.clone();
+  const gStars = makeStars(2600, true);
   gScene.add(gStars);
   gScene.add(new THREE.AmbientLight(0xffffff, 1.1));
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
