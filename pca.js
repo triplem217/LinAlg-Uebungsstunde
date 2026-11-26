@@ -106,7 +106,7 @@
     const s = saved.load();
     if (!s) return;
     state.dim = s.dim === 3 ? 3 : 2;
-    state.count = Math.round(K.num(s.count, 5, 200, state.count));
+    state.count = Math.round(K.num(s.count, 2, 200, state.count));
     state.theta = K.num(s.theta, 0, 180, state.theta);
     state.alpha = K.num(s.alpha, 0, 360, state.alpha);
     state.beta = K.num(s.beta, -90, 90, state.beta);
@@ -448,8 +448,10 @@
   }
   const syncAngleSliders = () => angleSliders.forEach(sl => sl.set(state[sl.key]));
 
+  // Mindestens so viele Punkte wie Dimensionen: 2 in 2D, 3 in 3D
+  const minCount = () => state.dim;
   const countSlider = K.slider({
-    label: "Anzahl", min: 5, max: 200, step: 1, value: state.count,
+    label: "Anzahl", min: minCount(), max: 200, step: 1, value: state.count,
     format: v => String(v),
     onInput: v => { state.count = v; persist(); }
   });
@@ -478,6 +480,8 @@
     });
     els.errors.checked = state.errors;
     els.outlier.setAttribute("aria-pressed", String(Boolean(cloud())));
+    countSlider.setRange(minCount(), 200);
+    if (state.count < minCount()) state.count = minCount();
     countSlider.set(state.count);
     outSlider.set(state.outCount);
     syncAngleSliders();
