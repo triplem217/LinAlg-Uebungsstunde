@@ -254,6 +254,7 @@
     angleHost: root.querySelector("#pca-angle-host"),
     countHost: root.querySelector("#pca-count-host"),
     step: root.querySelector("#pca-step"),
+    train: root.querySelector("#pca-train"),
     score: root.querySelector("#pca-score"),
     random: root.querySelector("#pca-random"),
     shape: [...root.querySelectorAll("[data-pca-shape]")],
@@ -669,6 +670,23 @@
     changed();
   }));
   els.step.addEventListener("click", () => { if (pts().length >= 2) doStep(); });
+
+  // «Train»: drückt alle 1.5 s auf «Schritt», bis man wieder auf den Knopf drückt
+  const TRAIN_MS = 1500;
+  let trainTimer = null;
+  function setTrain(on) {
+    if (trainTimer) { clearInterval(trainTimer); trainTimer = null; }
+    if (on) {
+      if (pts().length >= 2) doStep();
+      trainTimer = setInterval(() => {
+        if (panel.hidden) { setTrain(false); return; }   // andere Anwendung geöffnet: anhalten
+        if (pts().length >= 2) doStep();
+      }, TRAIN_MS);
+    }
+    els.train.setAttribute("aria-pressed", String(on));
+    els.train.textContent = on ? "Stopp" : "Train";
+  }
+  els.train.addEventListener("click", () => setTrain(!trainTimer));
   els.random.addEventListener("click", newCloud);
   els.clear.addEventListener("click", () => {
     state.points2 = [];
@@ -678,6 +696,7 @@
   });
   els.errors.addEventListener("change", () => { state.errors = els.errors.checked; dirty = true; persist(); });
   els.reset.addEventListener("click", () => {
+    setTrain(false);
     Object.assign(state, defaults());
     stepAnim = null;
     stepCount = 0;
