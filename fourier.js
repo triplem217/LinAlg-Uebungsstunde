@@ -11,7 +11,7 @@
   // Die Phasen werden nur gewürfelt («Neue Schwingung»).
   // Ablauf in zwei Klicks (bei einer neuen Schwingung sieht man nur das Signal):
   //   1. «Zerlegen»: die Komponenten lösen sich nacheinander von unten nach oben aus dem Signal und gleiten
-  //      in ihre Zeile; im Signal bleibt je eine dünne Kopie zurück.
+  //      in ihre Zeile.
   //   2. «Amplituden»: nacheinander von unten nach oben wird an jeder Welle die Amplitude eingezeichnet
   //      (Strich von der Mittellinie zur Wellenspitze); der Strich fliegt ins Spektrum und wird dort zur Spitze.
   // Ein Klick während eines Ablaufs springt an sein Ende.
@@ -31,9 +31,9 @@
   const BASE_HZ = 110;     // Ton: Frequenz f klingt mit f · 110 Hz
   const VOL = 0.16;
   // 1. Zerlegen, pro Komponente: erscheinen im Signal, dann in die Zeile gleiten
-  const SHOW_MS = 400;
-  const GLIDE_MS = 1300;
-  const SPLIT_GAP = 1000;  // Abstand zwischen zwei Komponenten
+  const SHOW_MS = 600;
+  const GLIDE_MS = 2000;
+  const SPLIT_GAP = 1500;  // Abstand zwischen zwei Komponenten
   // 2. Amplituden, pro Komponente: Strich einzeichnen, kurz halten, ins Spektrum fliegen, Strich ausblenden
   const MARK_MS = 550;
   const HOLD_MS = 350;
@@ -404,13 +404,6 @@
     }
     K.label(S, "f", L.spec.x + L.spec.w + 2 * k, L.bottom + 14 * k, c.muted, { size: 12, align: "right", weight: 700 });
 
-    // dünne Kopien der herausgelösten Komponenten im Signal, dann das Signal selbst
-    comps().forEach((comp, i) => {
-      const ph = splitPhase(i, now);
-      if (ph.show <= 0 || !comp.on) return;
-      const a = Math.min(1, ph.glide * 2);
-      if (a > 0) strokeWave(wave(comp), L.tx0, L.tx1, timeCy(L), timePpu(L), col[i], hover === i ? 2.2 : 1.4, 0.55 * a);
-    });
     strokeWave(total, L.tx0, L.tx1, timeCy(L), timePpu(L), c.ink, 2.8);
 
     // Komponenten: in ihrer Zeile oder unterwegs dorthin
