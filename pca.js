@@ -262,15 +262,21 @@
   const FLY_MS = 1200;     // und fliegen dann in den Streifen bₖ
   const SKIP_MS = 700;     // «Überspringen»: restliche Streifen auf einmal
   const shown = { 2: 0, 3: 0 };   // wie viele Streifen (b₁, b₂, …) pro Raum schon gezeigt sind
-  let intro = null;               // { after: "train" | "step", anim: null | { js, start, skip } }
+  // intro: { after: "train" | "step", anim: null | { js, start, part }, held }
+  //   part "glide": Kopien gleiten aufs Lot und bleiben dort (held), erst der nächste Klick überträgt sie ("fly").
+  //        So läuft b₁ in zwei Klicks, b₂ und b₃ je in einem ("both"). "skip": restliche Streifen auf einmal.
+  let intro = null;
   const shownNow = () => shown[state.dim];
   function introPhase(now) {
     const a = intro && intro.anim;
     if (!a) return null;
     const e = now - a.start;
-    if (a.skip) return { glide: 0, fly: K.ease(K.clamp(e / SKIP_MS, 0, 1)), done: e >= SKIP_MS };
+    const ease = ms => K.ease(K.clamp(e / ms, 0, 1));
+    if (a.part === "skip") return { glide: 0, fly: ease(SKIP_MS), done: e >= SKIP_MS };
+    if (a.part === "glide") return { glide: ease(GLIDE_MS), fly: 0, done: e >= GLIDE_MS };
+    if (a.part === "fly") return { glide: 1, fly: ease(FLY_MS), done: e >= FLY_MS };
     return {
-      glide: K.ease(K.clamp(e / GLIDE_MS, 0, 1)),
+      glide: ease(GLIDE_MS),
       fly: K.ease(K.clamp((e - GLIDE_MS - PAUSE_MS) / FLY_MS, 0, 1)),
       done: e >= GLIDE_MS + PAUSE_MS + FLY_MS
     };
@@ -292,34 +298,79 @@
   }
   // Ein Schritt: Richtung des steilsten Abstiegs bestimmen, entlang dieser Richtung das Minimum suchen
   // und davon 70 % gehen. So bleiben mehrere sichtbare Schritte, und die Suche kommt sicher ans Ziel.
-  const clampParams = v => (state.dim === 3 ? [v[0], K.clamp(v[1], -Math.PI / 2, Math.PI / 2)] : v);
+  // 2D: auf dem Winkel θ.
+  // 3D: direkt auf der Kugel für die entscheidende Richtung u (Gerade: b₁, Ebene: Normale b₃).
+  //     Über die Winkel α, β hätte die Suche bei β = ±90° einen toten Punkt: dort bewirkt α nichts,
+  //     und über den Pol hinaus geht es nicht. Danach werden α und β aus u zurückgerechnet.
+  const keyDir = B => (state.target === "line" ? B[0] : B[2]);
+  function keyError(u) {
+    const { M, T } = data();
+    if (T < 1e-12) return 0;
+    const q = quad(M, u) / T;
+    return state.target === "line" ? 1 - q : q;
+  }
+  const wrapPi = a => ((((a + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI;
+  // Winkel (α, β), deren entscheidende Richtung ±u ist; von den Möglichkeiten die, die am nächsten bei `near` liegt
+  function paramsFromKey(u, near) {
+    const cands = [];
+    [u, scale(u, -1)].forEach(w => {
+      const r = Math.hypot(w[0], w[1]);
+      if (state.target === "line") {
+        cands.push([r < 1e-9 ? near[0] : Math.atan2(w[1], w[0]), Math.asin(K.clamp(w[2], -1, 1))]);
+      } else if (w[2] >= 0) {
+        const b = Math.acos(K.clamp(w[2], -1, 1));
+        if (r < 1e-9) cands.push([near[0], 0]);
+        else cands.push([Math.atan2(-w[1], -w[0]), b], [Math.atan2(w[1], w[0]), -b]);
+      }
+    });
+    const dist = v => Math.abs(wrapPi(v[0] - near[0])) + Math.abs(v[1] - near[1]);
+    return cands.reduce((best, v) => (dist(v) < dist(best) ? v : best));
+  }
+  // Punkt auf dem Grosskreis durch u in Richtung d, Winkel t
+  const geo = (u, d, t) => add(scale(u, Math.cos(t)), scale(d, Math.sin(t)));
   function doStep() {
     if (stepAnim) return;
     const v = params();
-    const h = 1e-4;
-    const g = v.map((_, i) => {
-      const a = v.slice();
-      const b = v.slice();
-      a[i] += h;
-      b[i] -= h;
-      return (errorAt(clampParams(a)) - errorAt(clampParams(b))) / (2 * h);
-    });
-    const gl = len(g);
     const before = errorAt(v);
-    let to = v;
-    if (gl > 1e-9) {
-      const dir = scale(g, -1 / gl);
-      let bestT = 0;
-      let bestF = before;
-      for (let t = 0.5 * DEG; t <= 90 * DEG; t += 0.5 * DEG) {
-        const f = errorAt(clampParams(add(v, scale(dir, t))));
-        if (f < bestF) { bestF = f; bestT = t; }
+    const start = performance.now();
+    if (state.dim === 2) {
+      const h = 1e-4;
+      const g = (errorAt([v[0] + h]) - errorAt([v[0] - h])) / (2 * h);
+      let to = v;
+      if (Math.abs(g) > 1e-9) {
+        const dir = -Math.sign(g);
+        let bestT = 0;
+        let bestF = before;
+        for (let t = 0.5 * DEG; t <= 90 * DEG; t += 0.5 * DEG) {
+          const f = errorAt([v[0] + dir * t]);
+          if (f < bestF) { bestF = f; bestT = t; }
+        }
+        to = [v[0] + dir * 0.7 * bestT];
       }
-      to = clampParams(add(v, scale(dir, 0.7 * bestT)));
+      stepAnim = { from: v, to, start };
+    } else {
+      const { M, T } = data();
+      const u = keyDir(frameFrom(v));
+      // Gefälle des Fehlers: ∇ = ∓2Mu/T, davon nur der Teil senkrecht zu u (entlang der Kugel)
+      let g = scale(M.map(row => dot(row, u)), (state.target === "line" ? -2 : 2) / (T || 1));
+      g = sub(g, scale(u, dot(g, u)));
+      const gl = len(g);
+      let d = u;
+      let turn = 0;
+      if (gl > 1e-9 && T > 1e-12) {
+        d = scale(g, -1 / gl);
+        let bestT = 0;
+        let bestF = before;
+        for (let t = 0.5 * DEG; t <= 90 * DEG; t += 0.5 * DEG) {
+          const f = keyError(geo(u, d, t));
+          if (f < bestF) { bestF = f; bestT = t; }
+        }
+        turn = 0.7 * bestT;
+      }
+      stepAnim = { u, d, turn, start };
     }
     if (!history.length) history.push(before);
     stepCount += 1;
-    stepAnim = { from: v, to, start: performance.now() };
   }
 
   // ---------- Bedienelemente ----------
@@ -434,13 +485,30 @@
       vals.push(cur.frac);
       xs.push(xs.length - 1 + K.clamp((performance.now() - stepAnim.start) / STEP_MS, 0, 1));
     }
-    // Höhe vom kleinsten bis zum grössten Wert, wie bei einer Lernkurve
+    // Höhe vom kleinsten bis zum grössten Wert, wie bei einer Lernkurve; links stehen die beiden Werte
     const lo = Math.min(...vals);
     const hi = Math.max(...vals);
+    const flat = hi - lo < 1e-9;
+    ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+    const texts = (flat ? [hi] : [hi, lo]).map(f => K.fmt(mse(f, cur), 3));
+    const left = Math.round(Math.max(...texts.map(t => ctx.measureText(t).width)) + 8);
     const slots = Math.max(vals.length, 10);
-    const pad = 4;
-    const X = i => pad + (i / (slots - 1)) * (r.width - 2 * pad);
-    const Y = f => (hi - lo < 1e-9 ? r.height / 2 : r.height - pad - ((f - lo) / (hi - lo)) * (r.height - 2 * pad));
+    const pad = 6;
+    const X = i => left + 7 + (i / (slots - 1)) * (r.width - left - 7 - pad);
+    const Y = f => (flat ? r.height / 2 : r.height - pad - ((f - lo) / (hi - lo)) * (r.height - 2 * pad));
+    ctx.fillStyle = c.muted;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(texts[0], left - 4, Y(hi));
+    if (!flat) ctx.fillText(texts[1], left - 4, Y(lo));
+    ctx.globalAlpha = 0.5;
+    ctx.strokeStyle = c.axis;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(left + 0.5, 1);
+    ctx.lineTo(left + 0.5, r.height - 1);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
     const col = errorColor(c);
     ctx.strokeStyle = col;
     ctx.fillStyle = col;
@@ -467,6 +535,7 @@
   // ---------- Zeichnen ----------
   let dirty = true;
   let hover = -1;
+  let picked = -1;   // per Klick ausgewählter Punkt; bleibt bis zum Klick ins Leere
   let drag = null;
 
   function layout() {
@@ -482,13 +551,14 @@
   const colors = c => [c.teal, c.orange, c.gold];
   const errorColor = c => (state.dim === 2 ? c.orange : state.target === "line" ? c.red : c.gold);
   const DASH = { alpha: 0.6, dash: [10, 7] };
-  // Gewählter Punkt: der unter der Maus oder der, der gerade gezogen wird
-  const selected = () => (drag && (drag.type === "point" || drag.type === "out3") ? drag.idx : hover);
-  // Reihenfolge beim Zeichnen: gewöhnliche Punkte, dann der Ausreisser, zuletzt der gewählte Punkt (liegt obenauf)
-  function onTop(order, sel, out) {
-    const rest = order.filter(i => i !== sel && i !== out);
-    if (out >= 0 && out !== sel) rest.push(out);
-    if (sel >= 0 && order.includes(sel)) rest.push(sel);
+  // Markierte Punkte: der per Klick ausgewählte (bleibt) und der unter der Maus bzw. der, der gerade gezogen wird
+  const active = () => (drag && drag.moved && (drag.type === "point" || drag.type === "out3") ? drag.idx : hover);
+  const marks = () => [picked, active()].filter((i, k, a) => i >= 0 && i < pts().length && a.indexOf(i) === k);
+  // Reihenfolge beim Zeichnen: gewöhnliche Punkte, dann der Ausreisser, zuletzt die markierten (liegen obenauf)
+  function onTop(order, mk, out) {
+    const rest = order.filter(i => !mk.includes(i) && i !== out);
+    if (out >= 0 && !mk.includes(out) && order.includes(out)) rest.push(out);
+    mk.forEach(i => { if (order.includes(i)) rest.push(i); });
     return rest;
   }
   const indices = n => Array.from({ length: n }, (_, i) => i);
@@ -496,6 +566,20 @@
   function ringDot(x, y, color, radius) {
     K.dot(S, x, y, "#ffffff", radius + 1.6);
     K.dot(S, x, y, color, radius);
+  }
+  // Ausreisser (violett) und markierte Punkte (dunkel) gross mit weissem Rand; der ausgewählte zusätzlich mit Ring
+  function specialDot(x, y, i, mk, out, c, radius) {
+    const col = i === out ? c.violet : c.ink;
+    ringDot(x, y, col, radius + (i === out && mk.includes(i) ? 1 : 0));
+    if (i !== picked) return;
+    const ctx = S.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, (radius + 5) * S.k(), 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = col;
+    ctx.stroke();
+    ctx.restore();
   }
 
   function drawMain2D(box, c, cur) {
@@ -511,20 +595,19 @@
     [0, 1].forEach(j => {
       K.line(S, [v.X(m[0] - B[j][0] * far), v.Y(m[1] - B[j][1] * far)], [v.X(m[0] + B[j][0] * far), v.Y(m[1] + B[j][1] * far)], colors(c)[j], 2, DASH);
     });
-    const sel = selected();
+    const mk = marks();
     const out = outIndex();
-    const order = onTop(indices(P.length), sel, out);
+    const order = onTop(indices(P.length), mk, out);
     if (state.errors) {
       order.forEach(i => {
         const p = P[i];
         const foot = add(m, scale(B[0], C[i][0]));
-        K.line(S, [v.X(p[0]), v.Y(p[1])], [v.X(foot[0]), v.Y(foot[1])], errorColor(c), i === sel ? 3 : 1.8, { alpha: 0.75 });
+        K.line(S, [v.X(p[0]), v.Y(p[1])], [v.X(foot[0]), v.Y(foot[1])], errorColor(c), mk.includes(i) ? 3 : 1.8, { alpha: 0.75 });
       });
     }
     order.forEach(i => {
       const p = P[i];
-      if (i === out) ringDot(v.X(p[0]), v.Y(p[1]), c.violet, i === sel ? 7.5 : 6.5);
-      else if (i === sel) ringDot(v.X(p[0]), v.Y(p[1]), c.ink, 6.5);
+      if (mk.includes(i) || i === out) specialDot(v.X(p[0]), v.Y(p[1]), i, mk, out, c, 6.5);
       else K.dot(S, v.X(p[0]), v.Y(p[1]), c.ink, 4.5);
     });
     ctx.restore();
@@ -606,9 +689,9 @@
     [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
     // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
     const screen = P.map(p => P3(p));
-    const sel = selected();
+    const mk = marks();
     const out = outIndex();
-    const order = onTop(indices(P.length).sort((a, b) => screen[b][2] - screen[a][2]), sel, out);
+    const order = onTop(indices(P.length).sort((a, b) => screen[b][2] - screen[a][2]), mk, out);
     const depths = screen.map(s => s[2]);
     const dMin = Math.min(...depths, 0);
     const dMax = Math.max(...depths, 1);
@@ -620,12 +703,10 @@
         let foot = m.slice();
         for (let j = 0; j < keepDirs; j += 1) foot = add(foot, scale(B[j], C[i][j]));
         const f = P3(foot);
-        K.line(S, [s[0], s[1]], [f[0], f[1]], errorColor(c), i === sel ? 3 : 1.6, { alpha: 0.7 });
+        K.line(S, [s[0], s[1]], [f[0], f[1]], errorColor(c), mk.includes(i) ? 3 : 1.6, { alpha: 0.7 });
       }
-      if (i === out) {
-        ringDot(s[0], s[1], c.violet, i === sel ? 7.5 : 6.5);
-      } else if (i === sel) {
-        ringDot(s[0], s[1], c.ink, 6.5);
+      if (mk.includes(i) || i === out) {
+        specialDot(s[0], s[1], i, mk, out, c, 6.5);
       } else {
         const near = 1 - (s[2] - dMin) / (dMax - dMin || 1);
         ctx.save();
@@ -648,8 +729,10 @@
   // Massstab der Streifen: alle gleich, so dass alle Koordinaten Platz haben
   function stripViews(strips, cur) {
     const labelW = 54 * S.k();
+    // fester Massstab pro Wolke: grösster Abstand zum Schwerpunkt. Er ändert sich nicht, wenn sich die Basis dreht,
+    // die Streifen zoomen beim Training also nicht mit.
     let R = 2;
-    cur.C.forEach(row => row.forEach(x => { R = Math.max(R, Math.abs(x) * 1.05); }));
+    cur.P.forEach(q => { R = Math.max(R, len(sub(q, cur.m)) * 1.05); });
     return strips.map(box => ({ R, mid: box.y + box.h / 2, v: K.view({ x: box.x + labelW, y: box.y, w: box.w - labelW - 14, h: box.h }, [-R, R], [-1, 1]) }));
   }
   // Punkt im Raum → Bildschirm im Hauptbild
@@ -663,7 +746,7 @@
     const k = S.k();
     const ctx = S.ctx;
     const names = ["b₁", "b₂", "b₃"];
-    const sel = selected();
+    const mk = marks();
     const out = outIndex();
     const views = stripViews(strips, cur);
     strips.forEach((box, j) => {
@@ -682,12 +765,10 @@
       K.label(S, names[j], box.x + 12, mid, colors(c)[j], { size: 18, weight: 800 });
       if (j >= shownNow()) return;   // noch nicht eingeführt: leere Achse
       // gewählter Punkt und Ausreisser liegen obenauf, damit andere sie nicht verdecken
-      onTop(indices(cur.C.length), sel, out).forEach(i => {
+      onTop(indices(cur.C.length), mk, out).forEach(i => {
         const x = v.X(cur.C[i][j]);
-        if (i === out) {
-          ringDot(x, mid, c.violet, i === sel ? 6.5 : 5.5);
-        } else if (i === sel) {
-          ringDot(x, mid, c.ink, 6);
+        if (mk.includes(i) || i === out) {
+          specialDot(x, mid, i, mk, out, c, i === out ? 5.5 : 6);
         } else {
           ctx.save();
           ctx.globalAlpha = 0.55;
@@ -700,22 +781,23 @@
 
   // Einführung: Von jedem Punkt löst sich eine Kopie und gleitet senkrecht auf die Gerade bₖ
   // (Fusspunkt m + cₖ·bₖ). Das Lot bleibt stehen. Danach fliegen die Kopien an ihre Stelle im Streifen bₖ.
-  function drawIntro(L, c, cur, ph) {
+  function drawIntro(L, c, cur, js, ph) {
     const ctx = S.ctx;
     const { P, m, B, C } = cur;
     const toMain = mainScreen(L.main);
     const views = stripViews(L.strips, cur);
     const out = outIndex();
     const lerp2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    intro.anim.js.forEach(j => {
+    js.forEach(j => {
       const col = colors(c)[j];
+      const glide = intro.held === j ? 1 : ph.glide;   // schon aufs Lot gebrachte Kopien starten dort
       const paths = P.map((p, i) => {
         const a = toMain(p);
-        const g = lerp2(a, toMain(add(m, scale(B[j], C[i][j]))), ph.glide);
+        const g = lerp2(a, toMain(add(m, scale(B[j], C[i][j]))), glide);
         return { i, a, g, q: lerp2(g, [views[j].v.X(C[i][j]), views[j].mid], ph.fly) };
       });
-      if (ph.glide > 0) paths.forEach(({ a, g }) => K.line(S, a, g, col, 1.3, { alpha: 0.6 * (1 - ph.fly) }));
-      const order = onTop(indices(P.length), -1, out);
+      if (glide > 0) paths.forEach(({ a, g }) => K.line(S, a, g, col, 1.3, { alpha: 0.6 * (1 - ph.fly) }));
+      const order = onTop(indices(P.length), [], out);
       order.forEach(i => {
         const { q } = paths[i];
         ctx.save();
@@ -738,7 +820,8 @@
     if (state.dim === 2) drawMain2D(L.main, c, cur); else drawMain3D(L.main, c, cur);
     drawStrips(L.strips, c, cur);
     const ph = introPhase(now);
-    if (ph) drawIntro(L, c, cur, ph);
+    if (ph) drawIntro(L, c, cur, intro.anim.js, ph);
+    else if (intro && intro.held >= 0) drawIntro(L, c, cur, [intro.held], { glide: 1, fly: 0 });
   }
 
   function render(now = performance.now()) {
@@ -746,7 +829,8 @@
     if (stepAnim) {
       const t = Math.min(1, (now - stepAnim.start) / STEP_MS);
       const e = K.ease(t);
-      setParams(stepAnim.from.map((a, i) => a + (stepAnim.to[i] - a) * e));
+      if (stepAnim.u) setParams(paramsFromKey(geo(stepAnim.u, stepAnim.d, stepAnim.turn * e), params()));
+      else setParams(stepAnim.from.map((a, i) => a + (stepAnim.to[i] - a) * e));
       if (t >= 1) { stepAnim = null; recordHistory(errorAt(params())); persist(); }
       syncAngleSliders();
       syncText();
@@ -788,32 +872,48 @@
   const inBox = (b, p) => p[0] >= b.x && p[0] <= b.x + b.w && p[1] >= b.y && p[1] <= b.y + b.h;
   const snap = v => Math.round(v * 20) / 20;
 
+  // Klick (kaum Bewegung) auf einen Punkt wählt ihn aus, Klick ins Leere hebt die Wahl auf.
+  // 2D: Ziehen verschiebt einen Punkt; Klick ins Leere setzt einen neuen Punkt, wenn keiner ausgewählt ist.
+  // 3D: Ziehen dreht die Ansicht; den Ausreisser kann man ziehen.
+  const CLICK_PX = 5;
   canvas.addEventListener("pointerdown", event => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     const p = S.pointer(event);
-    const L = layout();
-    if (!inBox(L.main, p)) return;
+    if (!inBox(layout().main, p)) return;
+    const idx = hitPoint(p);
     if (state.dim === 3) {
       // Den Ausreisser kann man auch in 3D ziehen (parallel zum Bildschirm), sonst dreht Ziehen die Ansicht
-      const idx = hitPoint(p);
       drag = idx >= 0 && idx === outIndex()
-        ? { type: "out3", idx, start: p, from: state.out3.slice() }
-        : { type: "rotate", start: p, yaw: state.yaw, pitch: state.pitch };
+        ? { type: "out3", idx, start: p, from: state.out3.slice(), moved: false }
+        : { type: "rotate", idx, start: p, yaw: state.yaw, pitch: state.pitch, moved: false };
     } else {
-      const idx = hitPoint(p);
-      drag = idx >= 0 ? { type: "point", idx, start: p } : { type: "add", start: p };
+      drag = idx >= 0 ? { type: "point", idx, start: p, moved: false } : { type: "void", start: p, moved: false };
     }
     canvas.setPointerCapture(event.pointerId);
     event.preventDefault();
   });
+  // Ziehen beenden, auch wenn das Loslassen verloren ging (Taste ausserhalb losgelassen, Fenster gewechselt).
+  // Sonst würde sich die Ansicht beim blossen Bewegen der Maus weiterdrehen.
+  function endDrag() {
+    if (!drag) return;
+    drag = null;
+    persist();
+    dirty = true;
+  }
   canvas.addEventListener("pointermove", event => {
     const p = S.pointer(event);
+    if (drag && event.pointerType === "mouse" && event.buttons === 0) endDrag();
     if (!drag) {
       const idx = inBox(layout().main, p) ? hitPoint(p) : -1;
       if (idx !== hover) { hover = idx; dirty = true; }
       const inMain = inBox(layout().main, p);
-      canvas.style.cursor = idx >= 0 && (state.dim === 2 || idx === outIndex()) ? "grab"
+      canvas.style.cursor = idx >= 0 ? (state.dim === 2 || idx === outIndex() ? "grab" : "pointer")
         : !inMain ? "default" : state.dim === 3 ? "move" : "crosshair";
       return;
+    }
+    if (!drag.moved) {
+      if (Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) < CLICK_PX) return;
+      drag.moved = true;
     }
     if (drag.type === "rotate") {
       state.yaw = drag.yaw + (p[0] - drag.start[0]) * 0.01;
@@ -838,26 +938,33 @@
   });
   function release(event) {
     if (!drag) return;
-    const p = S.pointer(event);
-    if (drag.type === "add" && event.type === "pointerup" && Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) < 6 && state.points2.length < MAX_POINTS) {
-      const v = view2();
-      state.points2.push([snap(v.fromX(p[0])), snap(v.fromY(p[1]))]);
-      resetSearch();
-      changed();
+    if (event.type === "pointerup" && !drag.moved) {
+      if (drag.type === "void" && picked < 0) {
+        // nichts ausgewählt: Klick ins Leere setzt einen neuen Punkt
+        if (state.points2.length < MAX_POINTS) {
+          const p = S.pointer(event);
+          const v = view2();
+          state.points2.push([snap(v.fromX(p[0])), snap(v.fromY(p[1]))]);
+          resetSearch();
+          changed();
+        }
+      } else {
+        picked = drag.type === "void" ? -1 : drag.idx;   // in 3D hat ein Klick ins Leere idx = −1
+      }
     }
-    drag = null;
     if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
-    persist();
-    dirty = true;
+    endDrag();
   }
   canvas.addEventListener("pointerup", release);
   canvas.addEventListener("pointercancel", release);
+  canvas.addEventListener("lostpointercapture", endDrag);
   canvas.addEventListener("pointerleave", () => { if (!drag && hover !== -1) { hover = -1; dirty = true; } });
   canvas.addEventListener("dblclick", event => {
     if (state.dim !== 2) return;
     const idx = hitPoint(S.pointer(event));
     if (idx < 0) return;
     if (idx === outIndex()) state.out2 = null; else state.points2.splice(idx, 1);
+    picked = picked === idx ? -1 : picked > idx ? picked - 1 : picked;
     hover = -1;
     resetSearch();
     changed();
@@ -869,6 +976,7 @@
     if (state.dim === 2) { state.points2 = cloud2(state.count); state.out2 = null; }
     else { state.points3 = cloud3(state.count); state.out3 = null; }
     shown[state.dim] = 0;
+    picked = -1;
     resetSearch();
     changed();
   }
@@ -881,6 +989,7 @@
     if (state.dim === 2 && state.shape === "planar") state.shape = "random";
     resetSearch();
     hover = -1;
+    picked = -1;
     buildAngleSliders();
     changed();
   }));
@@ -923,31 +1032,46 @@
     els.train.classList.toggle("primary-btn", on);
     els.train.classList.toggle("quiet-btn", !on);
     els.step.textContent = on ? "Überspringen" : "Schritt";
-    els.step.disabled = Boolean(anim && anim.skip);
+    els.step.disabled = Boolean(anim && anim.part === "skip");
     els.step.classList.toggle("primary-btn", !on);
     els.step.classList.toggle("quiet-btn", on);
   }
   function startIntro(after) {
-    intro = { after, anim: null };
+    intro = { after, anim: null, held: -1 };
     nextComponent();
   }
-  // nächste Komponente animieren: b₁, dann b₂, (b₃)
+  // nächste Komponente: b₁ zuerst nur aufs Lot, b₂ und b₃ gleich ganz
   function nextComponent() {
-    intro.anim = { js: [shownNow()], start: performance.now(), skip: false };
+    const j = shownNow();
+    intro.anim = { js: [j], start: performance.now(), part: j === 0 ? "glide" : "both" };
     syncSearchButtons();
     dirty = true;
   }
   function finishAnim() {
     const a = intro.anim;
-    shown[state.dim] = Math.max(shownNow(), Math.max(...a.js) + 1);
     intro.anim = null;
-    if (a.skip) { intro = null; setTrain(true); } else syncSearchButtons();
+    if (a.part === "glide") {
+      intro.held = a.js[0];   // Kopien bleiben auf der Geraden, bis man auf «Weiter ›» drückt
+      syncSearchButtons();
+      dirty = true;
+      return;
+    }
+    intro.held = -1;
+    shown[state.dim] = Math.max(shownNow(), Math.max(...a.js) + 1);
+    if (a.part === "skip") { intro = null; setTrain(true); } else syncSearchButtons();
     syncText();
     dirty = true;
   }
-  // «Weiter ›»: nächste Komponente; nach der letzten das, was man zu Beginn gedrückt hat
+  // «Weiter ›»: Kopien von der Geraden in den Streifen übertragen, sonst nächste Komponente;
+  // nach der letzten das, was man zu Beginn gedrückt hat
   function advanceIntro() {
     if (!intro || intro.anim) return;
+    if (intro.held >= 0) {
+      intro.anim = { js: [intro.held], start: performance.now(), part: "fly" };
+      syncSearchButtons();
+      dirty = true;
+      return;
+    }
     if (shownNow() < state.dim) { nextComponent(); return; }
     const after = intro.after;
     intro = null;
@@ -959,7 +1083,7 @@
   function skipIntro() {
     const js = indices(state.dim).slice(shownNow());
     if (!js.length) { intro = null; setTrain(true); return; }
-    intro.anim = { js, start: performance.now(), skip: true };
+    intro.anim = { js, start: performance.now(), part: "skip" };
     syncSearchButtons();
     dirty = true;
   }
@@ -989,12 +1113,14 @@
     state.points2 = [];
     state.out2 = null;
     shown[2] = 0;
+    picked = -1;
     resetSearch();
     changed();
   });
   // «Ausreisser»: einmal drücken setzt ihn, nochmals drücken nimmt ihn weg
   els.outlier.addEventListener("click", () => {
     const key = state.dim === 2 ? "out2" : "out3";
+    if (state[key] && picked === outIndex()) picked = -1;
     state[key] = state[key] ? null : placeOutlier();
     hover = -1;
     resetSearch();
@@ -1007,6 +1133,7 @@
     Object.assign(state, defaults());
     shown[2] = 0;
     shown[3] = 0;
+    picked = -1;
     resetSearch();
     buildAngleSliders();
     changed();
