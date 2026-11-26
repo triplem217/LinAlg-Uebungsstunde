@@ -425,6 +425,7 @@
     outlier: root.querySelector("#pca-outlier"),
     spark: root.querySelector("#pca-spark"),
     errors: root.querySelector("#pca-errors"),
+    frame: root.querySelector("#pca-frame"),
     metrics: [1, 2, 3, 4].map(i => root.querySelector(`#pca-m${i}`)),
     reset: root.querySelector("#pca-reset")
   };
@@ -585,6 +586,7 @@
   // ---------- Zeichnen ----------
   let dirty = true;
   let hover = -1;
+  let showFrame = false;   // Koordinatensystem der Regression sichtbar
   let picked = -1;   // per Klick ausgewählter Punkt; bleibt bis zum Klick ins Leere
   let drag = null;
 
@@ -648,10 +650,10 @@
     ctx.save();
     K.clip(ctx, box);
     // Beide Hauptrichtungen als gestrichelte Geraden durch den Ursprung der Basis
-    [0, 1].forEach(j => K.line(S, at(sub(m, scale(B[j], far))), at(add(m, scale(B[j], far))), colors(c)[j], 2, DASH));
+    if (showFrame) [0, 1].forEach(j => K.line(S, at(sub(m, scale(B[j], far))), at(add(m, scale(B[j], far))), colors(c)[j], 2, DASH));
     const mk = marks();
     const order = onTop(indices(P.length), mk);
-    if (state.errors) {
+    if (state.errors && showFrame) {
       order.forEach(i => {
         K.line(S, at(P[i]), at(add(m, scale(B[0], C[i][0]))), errorColor(c), mk.includes(i) ? 3 : 1.8, { alpha: 0.75 });
       });
@@ -662,7 +664,7 @@
       else K.dot(S, q[0], q[1], c.ink, 4.5);
     });
     ctx.restore();
-    if (P.length) {
+    if (P.length && showFrame) {
       const o = at(m);
       [0, 1].forEach(j => {
         K.arrow(S, o, at(add(m, scale(B[j], 1.7))), colors(c)[j], 4);
@@ -716,7 +718,7 @@
       K.label(S, name, s[0], s[1], c.muted, { size: 13, align: "center" });
     });
     // Ebene aus b₁ und b₂ durch den Ursprung der Basis
-    {
+    if (showFrame) {
       const R = 4.5;
       const corner = (a, t) => P3(add(m, add(scale(B[0], a * R), scale(B[1], t * R))));
       const quadPts = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
@@ -737,7 +739,7 @@
       }
     }
     // Alle drei Hauptrichtungen als gestrichelte Geraden durch den Ursprung der Basis
-    [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
+    if (showFrame) [0, 1, 2].forEach(j => K.line(S, P3(add(m, scale(B[j], -9))), P3(add(m, scale(B[j], 9))), colors(c)[j], 2, DASH));
     // Punkte von hinten nach vorne; Ausreisser und gewählter Punkt zuletzt
     const screen = P.map(p => P3(p));
     const mk = marks();
@@ -748,7 +750,7 @@
     order.forEach(i => {
       const p = P[i];
       const s = screen[i];
-      if (state.errors) {
+      if (state.errors && showFrame) {
         const keepDirs = keep();
         let foot = m.slice();
         for (let j = 0; j < keepDirs; j += 1) foot = add(foot, scale(B[j], C[i][j]));
@@ -767,6 +769,7 @@
       p.screen = s;
     });
     ctx.restore();
+    if (!showFrame) return;
     const o = P3(m);
     [0, 1, 2].forEach(j => {
       const tip = P3(add(m, scale(B[j], 1.9)));
@@ -1195,6 +1198,9 @@
     changed();
   });
   els.errors.addEventListener("change", () => { state.errors = els.errors.checked; dirty = true; persist(); });
+  // Koordinatensystem der Regression (Basis, Geraden, Ebene, Fehlerlinien) ein- und ausblenden; gilt für 2D und 3D.
+  // Beim Öffnen immer aus, damit man zuerst nur die Punktwolke erklären kann.
+  els.frame.addEventListener("change", () => { showFrame = els.frame.checked; dirty = true; });
   els.reset.addEventListener("click", () => {
     setTrain(false);
     stopIntro();
