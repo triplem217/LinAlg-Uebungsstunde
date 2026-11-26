@@ -8,8 +8,9 @@
   //   2D: b₂ · 3D Gerade: b₂ und b₃ · 3D Ebene: b₃.
   // «Schritt» macht einen Gradientenschritt auf den Winkeln (wie beim Training eines Modells).
   // «Ausreisser» setzt einen zusätzlichen Punkt dorthin, wo er die Hauptrichtung am stärksten verdreht.
-  // Bei einer neuen Wolke sind die Streifen unten leer. Vor dem ersten Schritt zeigt eine Einführung
-  // Komponente um Komponente, woher sie kommen: Lote auf die Gerade bₖ, dann Flug in den Streifen.
+  // Bei einer neuen Wolke sind die Streifen unten leer. «Schritt» zeigt vor dem ersten Schritt eine Einführung
+  // zum Durchklicken, Komponente um Komponente: Lote auf die Gerade bₖ, dann Flug in den Streifen.
+  // «Train» überspringt sie: die Streifen werden von links nach rechts eingeblendet, dann wird trainiert.
 
   const K = window.LinlabKit;
   const root = document.getElementById("linlab-app");
@@ -21,7 +22,7 @@
   const DEG = Math.PI / 180;
   const VIEW2 = 5;
   const MAX_POINTS = 300;
-  const STEP_MS = 380;
+  const STEP_MS = 1000;   // Dauer eines Schritts: das Koordinatensystem dreht sich ruhig in die neue Lage
 
   // ---------- Vektoren ----------
   const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
@@ -260,19 +261,23 @@
   const GLIDE_MS = 1200;   // Kopien gleiten senkrecht auf die Gerade bₖ
   const PAUSE_MS = 300;
   const FLY_MS = 1200;     // und fliegen dann in den Streifen bₖ
-  const SKIP_MS = 700;     // «Überspringen»: restliche Streifen auf einmal
   const shown = { 2: 0, 3: 0 };   // wie viele Streifen (b₁, b₂, …) pro Raum schon gezeigt sind
-  // intro: { after: "train" | "step", anim: null | { js, start, part }, held }
+  // intro: { anim: null | { js, start, part }, held }
   //   part "glide": Kopien gleiten aufs Lot und bleiben dort (held), erst der nächste Klick überträgt sie ("fly").
-  //        So läuft b₁ in zwei Klicks, b₂ und b₃ je in einem ("both"). "skip": restliche Streifen auf einmal.
+  //        So läuft b₁ in zwei Klicks, b₂ und b₃ je in einem ("both").
   let intro = null;
   const shownNow = () => shown[state.dim];
+  // «Train» mit noch leeren Streifen: sie werden von links nach rechts eingeblendet (b₁, b₂, b₃ leicht versetzt)
+  const REVEAL_MS = 900;
+  const REVEAL_STAGGER = 200;
+  let reveal = null;   // { start, from }
+  const revealProgress = (j, now) => K.ease(K.clamp((now - reveal.start - (j - reveal.from) * REVEAL_STAGGER) / REVEAL_MS, 0, 1));
+  const revealDone = now => now - reveal.start >= REVEAL_MS + (state.dim - 1 - reveal.from) * REVEAL_STAGGER;
   function introPhase(now) {
     const a = intro && intro.anim;
     if (!a) return null;
     const e = now - a.start;
     const ease = ms => K.ease(K.clamp(e / ms, 0, 1));
-    if (a.part === "skip") return { glide: 0, fly: ease(SKIP_MS), done: e >= SKIP_MS };
     if (a.part === "glide") return { glide: ease(GLIDE_MS), fly: 0, done: e >= GLIDE_MS };
     if (a.part === "fly") return { glide: 1, fly: ease(FLY_MS), done: e >= FLY_MS };
     return {
@@ -763,18 +768,27 @@
         K.line(S, [v.X(t), mid - (t === 0 ? 8 : 4) * k], [v.X(t), mid + (t === 0 ? 8 : 4) * k], c.axis, t === 0 ? 1.6 : 1, { alpha: 0.6 });
       }
       K.label(S, names[j], box.x + 12, mid, colors(c)[j], { size: 18, weight: 800 });
-      if (j >= shownNow()) return;   // noch nicht eingeführt: leere Achse
+      // Noch nicht eingeführt: leere Achse. Beim Einblenden vor dem Training wandert eine Front von links nach rechts.
+      let fade = () => 1;
+      if (j >= shownNow()) {
+        if (!reveal) return;
+        const front = v.box.x - 30 + revealProgress(j, performance.now()) * (v.box.w + 60);
+        fade = x => K.clamp((front - x) / 30, 0, 1);
+      }
       // gewählter Punkt und Ausreisser liegen obenauf, damit andere sie nicht verdecken
       onTop(indices(cur.C.length), mk, out).forEach(i => {
         const x = v.X(cur.C[i][j]);
+        const f = fade(x);
+        if (f <= 0) return;
+        ctx.save();
+        ctx.globalAlpha = f;
         if (mk.includes(i) || i === out) {
           specialDot(x, mid, i, mk, out, c, i === out ? 5.5 : 6);
         } else {
-          ctx.save();
-          ctx.globalAlpha = 0.55;
+          ctx.globalAlpha = 0.55 * f;
           K.dot(S, x, mid, colors(c)[j], 4.2);
-          ctx.restore();
         }
+        ctx.restore();
       });
     });
   }
@@ -839,6 +853,15 @@
     if (intro && intro.anim) {
       dirty = true;
       if (introPhase(now).done) finishAnim();
+    }
+    if (reveal) {
+      dirty = true;
+      if (revealDone(now)) {
+        reveal = null;
+        shown[state.dim] = state.dim;
+        syncText();
+        startTimer();
+      }
     }
     const fit = S.fit();
     if (!fit) return;
@@ -999,45 +1022,52 @@
     resetSearch();
     changed();
   }));
-  // «Schritt»: vor dem ersten Schritt zuerst die Einführung; während der Einführung heisst er «Überspringen»
+  // «Schritt»: vor dem ersten Schritt zuerst die Einführung zum Durchklicken; währenddessen heisst er «Weiter ›»
   els.step.addEventListener("click", () => {
-    if (intro) { skipIntro(); return; }
+    if (intro) { advanceIntro(); return; }
     if (pts().length < 2) return;
-    if (shownNow() < state.dim) { startIntro("step"); return; }
+    if (shownNow() < state.dim) { startIntro(); return; }
     doStep();
   });
 
-  // «Train»: drückt alle 1.5 s auf «Schritt», bis man wieder auf den Knopf drückt
+  // «Train»: sind die Streifen noch leer, werden sie zuerst eingeblendet (ohne Einführung).
+  // Danach drückt es alle 1.5 s auf «Schritt», bis man wieder auf den Knopf drückt.
   const TRAIN_MS = 1500;
   let trainTimer = null;
+  function startTimer() {
+    if (pts().length >= 2) doStep();
+    trainTimer = setInterval(() => {
+      if (panel.hidden) { setTrain(false); return; }   // andere Anwendung geöffnet: anhalten
+      if (pts().length >= 2) doStep();
+    }, TRAIN_MS);
+    syncSearchButtons();
+  }
   function setTrain(on) {
     if (trainTimer) { clearInterval(trainTimer); trainTimer = null; }
+    if (reveal) {   // Einblenden unterbrochen: Streifen gleich ganz zeigen
+      reveal = null;
+      shown[state.dim] = state.dim;
+      syncText();
+      dirty = true;
+    }
     if (on) {
-      if (pts().length >= 2) doStep();
-      trainTimer = setInterval(() => {
-        if (panel.hidden) { setTrain(false); return; }   // andere Anwendung geöffnet: anhalten
-        if (pts().length >= 2) doStep();
-      }, TRAIN_MS);
+      if (pts().length < 2 || shownNow() >= state.dim) { startTimer(); return; }
+      reveal = { start: performance.now(), from: shownNow() };
+      dirty = true;
     }
     syncSearchButtons();
   }
-  // Während der Einführung: «Überspringen» (links) und «Weiter ›» (rechts, hervorgehoben).
-  // Solange eine Komponente animiert wird, wartet «Weiter ›».
+  // Während der Einführung heisst «Schritt» «Weiter ›» und wartet, solange eine Komponente animiert wird.
+  // «Train» führt immer direkt zum Training.
   function syncSearchButtons() {
-    const on = Boolean(intro);
-    const anim = intro && intro.anim;
-    els.train.textContent = on ? "Weiter ›" : trainTimer ? "Stopp" : "Train";
-    els.train.setAttribute("aria-pressed", String(!on && Boolean(trainTimer)));
-    els.train.disabled = Boolean(anim);
-    els.train.classList.toggle("primary-btn", on);
-    els.train.classList.toggle("quiet-btn", !on);
-    els.step.textContent = on ? "Überspringen" : "Schritt";
-    els.step.disabled = Boolean(anim && anim.part === "skip");
-    els.step.classList.toggle("primary-btn", !on);
-    els.step.classList.toggle("quiet-btn", on);
+    const running = Boolean(trainTimer || reveal);
+    els.step.textContent = intro ? "Weiter ›" : "Schritt";
+    els.step.disabled = Boolean(intro && intro.anim);
+    els.train.textContent = running ? "Stopp" : "Train";
+    els.train.setAttribute("aria-pressed", String(running));
   }
-  function startIntro(after) {
-    intro = { after, anim: null, held: -1 };
+  function startIntro() {
+    intro = { anim: null, held: -1 };
     nextComponent();
   }
   // nächste Komponente: b₁ zuerst nur aufs Lot, b₂ und b₃ gleich ganz
@@ -1058,12 +1088,12 @@
     }
     intro.held = -1;
     shown[state.dim] = Math.max(shownNow(), Math.max(...a.js) + 1);
-    if (a.part === "skip") { intro = null; setTrain(true); } else syncSearchButtons();
+    if (shownNow() >= state.dim) intro = null;   // letzter Streifen da: wieder «Schritt» und «Train»
+    syncSearchButtons();
     syncText();
     dirty = true;
   }
-  // «Weiter ›»: Kopien von der Geraden in den Streifen übertragen, sonst nächste Komponente;
-  // nach der letzten das, was man zu Beginn gedrückt hat
+  // «Weiter ›»: Kopien von der Geraden in den Streifen übertragen, sonst nächste Komponente
   function advanceIntro() {
     if (!intro || intro.anim) return;
     if (intro.held >= 0) {
@@ -1073,21 +1103,11 @@
       return;
     }
     if (shownNow() < state.dim) { nextComponent(); return; }
-    const after = intro.after;
     intro = null;
-    if (after === "train") { setTrain(true); return; }
     syncSearchButtons();
     doStep();
   }
-  // «Überspringen»: restliche Streifen fliegen auf einmal hinein, dann startet das Training
-  function skipIntro() {
-    const js = indices(state.dim).slice(shownNow());
-    if (!js.length) { intro = null; setTrain(true); return; }
-    intro.anim = { js, start: performance.now(), part: "skip" };
-    syncSearchButtons();
-    dirty = true;
-  }
-  // Abbrechen: schon gezeigte Streifen bleiben, der nächste Train-Klick macht mit der nächsten Komponente weiter
+  // Abbrechen: schon gezeigte Streifen bleiben, der nächste Klick auf «Schritt» macht mit der nächsten Komponente weiter
   function stopIntro() {
     if (!intro) return;
     intro = null;
@@ -1096,16 +1116,16 @@
     dirty = true;
   }
   els.train.addEventListener("click", () => {
-    if (intro) { advanceIntro(); return; }
-    if (!trainTimer && pts().length >= 2 && shownNow() < state.dim) { startIntro("train"); return; }
-    setTrain(!trainTimer);
+    const running = Boolean(trainTimer || reveal);
+    stopIntro();
+    setTrain(!running);
   });
   // Jeder andere Knopf (Form, Raum, Gerade/Ebene, Schritt, Punkte, Ausreisser, Zurücksetzen) beendet das Training
   // und bricht die Einführung ab
   panel.addEventListener("click", event => {
     const btn = event.target.closest("button");
     if (!btn) return;
-    if (btn !== els.train && trainTimer) setTrain(false);
+    if (btn !== els.train && (trainTimer || reveal)) setTrain(false);
     if (btn !== els.train && btn !== els.step) stopIntro();
   }, true);
   els.random.addEventListener("click", newCloud);
