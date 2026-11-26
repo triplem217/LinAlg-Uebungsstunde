@@ -2,7 +2,7 @@
   "use strict";
 
   // Basiswechsel – Fourier: eine Schwingung als Summe von 5 Sinus-Schwingungen.
-  // Komponente k: aₖ · sin(2π fₖ t + φₖ), gezeigt für t von 0 bis 3 (drei Perioden der Frequenz 1).
+  // Komponente k: aₖ · sin(2π fₖ t + φₖ), gezeigt für t von 0 bis 2 (zwei Perioden der Frequenz 1).
   // Die Amplituden aₖ sind die Koordinaten der Schwingung in der «Sinus-Basis».
   // Bild von links nach rechts: Signal (Zeit) → Komponenten (tiefste Frequenz unten) → Spektrum (Frequenz nach rechts,
   // eine Spitze pro Komponente, Höhe = Amplitude). Gestrichelte Linien verbinden jede Komponente mit ihrer Spitze.
@@ -22,7 +22,7 @@
 
   const N = 5;             // Anzahl Komponenten
   const FMAX = 10;         // höchste Frequenz
-  const PERIODS = 3;       // gezeigte Zeit: 0 … 3
+  const PERIODS = 2;       // gezeigte Zeit: 0 … 2
   const TOTAL_R = 3.2;     // feste Skala des Signals (−3.2 … 3.2)
   const ROW_R = 1.12;      // feste Skala jeder Zeile (Amplitude höchstens 1)
   const BASE_HZ = 110;     // Ton: Frequenz f klingt mit f · 110 Hz
