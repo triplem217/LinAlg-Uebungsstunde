@@ -11,6 +11,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | Massenfluss | Bilanzgleichungen in einem Rohrnetz |
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
+| Basiswechsel – Fourier | Eine Schwingung als Summe von fünf Sinus-Schwingungen, dazu ihr Spektrum |
 | Basiswechsel – Drehende Systeme | Drei Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; auf der Erde: ein Artilleriegeschoss fliegt raumfest geradeaus, die Erde dreht sich darunter weg (1st oder 3rd POV); aus dem Weltraum: echte Distanzen bis 10000 km mit Drehvektor, v und Coriolis-Kraft F |
 
 ## Starten
@@ -51,6 +52,7 @@ index.html          Seite mit allen Anwendungen
 mass-flow.js        Massenfluss
 lr-building.js      LR-Zerlegung: Federn
 basis-change.js     Basiswechsel
+fourier.js          Basiswechsel – Fourier
 coriolis.js         Basiswechsel – Drehende Systeme (Coriolis)
 vendor/three/       three.js r164 (MIT-Lizenz) für die 3D-Ansicht, siehe vendor/three/README.md
 vendor/fonts/       Schrift Inter (SIL Open Font License, siehe OFL-Inter.txt)
