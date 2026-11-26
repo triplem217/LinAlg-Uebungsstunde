@@ -9,9 +9,12 @@
   // Bedienung: Spitze hoch/runter ziehen = Amplitude, Klick auf eine Welle = aus der Summe nehmen,
   // Legende in der Kopfzeile: Farbpunkt = ein/aus, ‹ › = Frequenz (1 bis 10, nie doppelt), ▶ = Ton.
   // Die Phasen werden nur gewürfelt («Neue Schwingung»).
-  // «Zerlegen»: Bei einer neuen Schwingung sieht man nur das Signal. Jeder Klick löst die nächste Komponente
-  // (tiefste Frequenz zuerst) heraus: Sie erscheint im Signal, gleitet in ihre Zeile,
-  // danach wächst ihre Spitze im Spektrum. Im Signal bleibt eine dünne Kopie zurück.
+  // Ablauf in zwei Klicks (bei einer neuen Schwingung sieht man nur das Signal):
+  //   1. «Zerlegen»: die Komponenten lösen sich nacheinander von unten nach oben aus dem Signal und gleiten
+  //      in ihre Zeile; im Signal bleibt je eine dünne Kopie zurück.
+  //   2. «Amplituden»: nacheinander von unten nach oben wird an jeder Welle die Amplitude eingezeichnet
+  //      (Strich von der Mittellinie zur Wellenspitze); der Strich fliegt ins Spektrum und wird dort zur Spitze.
+  // Ein Klick während eines Ablaufs springt an sein Ende.
 
   const K = window.LinlabKit;
   const root = document.getElementById("linlab-app");
@@ -27,11 +30,16 @@
   const ROW_R = 1.12;      // feste Skala jeder Zeile (Amplitude höchstens 1)
   const BASE_HZ = 110;     // Ton: Frequenz f klingt mit f · 110 Hz
   const VOL = 0.16;
-  const SHOW_MS = 450;     // Komponente erscheint im Signal
-  const GLIDE_MS = 1600;   // … gleitet in ihre Zeile
-  const PAUSE_MS = 300;    // … kurze Pause
-  const GROW_MS = 800;     // … Spitze wächst
-  const ANIM_MS = SHOW_MS + GLIDE_MS + PAUSE_MS + GROW_MS;
+  // 1. Zerlegen, pro Komponente: erscheinen im Signal, dann in die Zeile gleiten
+  const SHOW_MS = 400;
+  const GLIDE_MS = 1300;
+  const SPLIT_GAP = 1000;  // Abstand zwischen zwei Komponenten
+  // 2. Amplituden, pro Komponente: Strich einzeichnen, kurz halten, ins Spektrum fliegen, Strich ausblenden
+  const MARK_MS = 550;
+  const HOLD_MS = 350;
+  const FLY_MS = 1000;
+  const FADE_MS = 500;
+  const AMP_GAP = 1100;
   const CLICK_PX = 5;
   const TAU = 2 * Math.PI;
 
@@ -85,37 +93,48 @@
     return f >= 1 && f <= FMAX ? f : null;
   };
 
-  // ---------- Zerlegen ----------
-  // shown = Anzahl fertig gezeigter Komponenten (nach Frequenz), anim = laufende Komponente
-  let shown = 0;
-  let anim = null;
-  const revealed = i => rank(i) < shown;
-  function phaseOf(now) {
-    if (!anim) return null;
-    const t = now - anim.start;
-    const part = (from, ms) => K.clamp((t - from) / ms, 0, 1);
+  // ---------- Ablauf ----------
+  // stage: 0 = nur Signal, 1 = Komponenten in ihren Zeilen, 2 = auch die Spitzen im Spektrum.
+  // seq: laufender Ablauf { kind: "split" | "amp", start, order } (order von unten nach oben).
+  let stage = 0;
+  let seq = null;
+  const part = (t, from, ms) => K.clamp((t - from) / ms, 0, 1);
+  const seqLen = kind => (N - 1) * (kind === "split" ? SPLIT_GAP : AMP_GAP)
+    + (kind === "split" ? SHOW_MS + GLIDE_MS : MARK_MS + HOLD_MS + FLY_MS + FADE_MS);
+  // Zeit seit dem Start der Animation von Komponente i im laufenden Ablauf (negativ = noch nicht dran)
+  function localT(i, now) {
+    const j = seq.order.indexOf(i);
+    return now - seq.start - j * (seq.kind === "split" ? SPLIT_GAP : AMP_GAP);
+  }
+  function splitPhase(i, now) {
+    if (stage >= 1) return { show: 1, glide: 1 };
+    if (!seq || seq.kind !== "split") return { show: 0, glide: 0 };
+    const t = localT(i, now);
+    return { show: part(t, 0, SHOW_MS), glide: part(t, SHOW_MS, GLIDE_MS), started: t >= 0 };
+  }
+  function ampPhase(i, now) {
+    if (stage >= 2) return { mark: 1, fly: 1, fade: 1 };
+    if (!seq || seq.kind !== "amp") return { mark: 0, fly: 0, fade: 0 };
+    const t = localT(i, now);
     return {
-      show: part(0, SHOW_MS),
-      glide: part(SHOW_MS, GLIDE_MS),
-      grow: part(SHOW_MS + GLIDE_MS + PAUSE_MS, GROW_MS),
-      done: t >= ANIM_MS
+      mark: part(t, 0, MARK_MS),
+      fly: part(t, MARK_MS + HOLD_MS, FLY_MS),
+      fade: part(t, MARK_MS + HOLD_MS + FLY_MS, FADE_MS)
     };
   }
-  // in der Zeile angekommen (Legende sichtbar)?
-  const inRow = (i, now) => revealed(i) || (anim && anim.i === i && phaseOf(now).glide >= 1);
-  function finishAnim() {
-    if (!anim) return;
-    anim = null;
-    shown = Math.min(N, shown + 1);
+  const inRow = (i, now) => splitPhase(i, now).glide >= 1;
+  const hasSpike = (i, now) => ampPhase(i, now).fly >= 1;
+  function finishSeq() {
+    if (!seq) return;
+    stage = seq.kind === "split" ? 1 : 2;
+    seq = null;
   }
-  function revealAll() {
-    anim = null;
-    shown = N;
-  }
-  function split(now) {
-    if (anim) finishAnim();
-    if (shown < N) anim = { i: order()[shown], start: now };
+  function press(now) {
+    if (seq) finishSeq();
+    else if (stage === 0) seq = { kind: "split", start: now, order: order() };
+    else if (stage === 1) seq = { kind: "amp", start: now, order: order() };
     syncButtons();
+    legendKey = "";
     dirty = true;
   }
 
@@ -192,13 +211,16 @@
     legend: root.querySelector("#fourier-legend"),
     reset: root.querySelector("#fourier-reset")
   };
+  // Ein Knopf für beide Schritte: «Zerlegen», danach «Amplituden», am Schluss gesperrt
   function syncButtons() {
-    els.split.disabled = shown >= N && !anim;
+    const kind = seq ? seq.kind : stage === 0 ? "split" : "amp";
+    els.split.textContent = kind === "split" ? "Zerlegen" : "Amplituden";
+    els.split.disabled = !seq && stage >= 2;
     els.play.setAttribute("aria-pressed", playing === "sum" ? "true" : "false");
-    els.play.innerHTML = playing === "sum" ? "■ Ton" : "▶ Ton";
+    els.play.textContent = playing === "sum" ? "■ Ton" : "▶ Ton";
   }
 
-  // Legende: eine Marke pro Komponente (nach Frequenz). Erst sichtbar, wenn die Komponente zerlegt ist.
+  // Legende: eine Marke pro Komponente (nach Frequenz). Erst sichtbar, wenn die Komponente in ihrer Zeile ist.
   let legendKey = "";
   function syncLegend(now) {
     const col = K.series(K.palette());
@@ -236,8 +258,8 @@
     } else {
       const f = freeFreq(i, act === "up" ? 1 : -1);
       if (f === null) return;
-      // eine neue Frequenz ändert die Reihenfolge: dann alles zeigen
-      if (shown < N || anim) revealAll();
+      // eine neue Frequenz ändert die Reihenfolge: einen laufenden Ablauf erst abschliessen
+      finishSeq();
       comps()[i].f = f;
     }
     syncButtons();
@@ -298,8 +320,16 @@
   const fx = (L, f) => L.sx0 + (f - 0.5) / FMAX * L.sw;
   const spikeTop = (L, i) => [fx(L, fPos[i]), L.base - comps()[i].a * L.sppu];
 
+  // letzte Wellenspitze im gezeigten Zeitraum (am nächsten beim Spektrum)
+  function crestX(L, comp) {
+    const per = 1 / comp.f;
+    let t = (Math.PI / 2 - comp.p) / (TAU * comp.f);
+    t += Math.floor((PERIODS - t) / per) * per;
+    return L.mx0 + t / PERIODS * (L.mx1 - L.mx0);
+  }
+
   // ---------- Zeichnen ----------
-  function strokeWave(fn, x0, x1, cy, ppu, color, width, alpha = 1, dash = null) {
+  function strokeWave(fn, x0, x1, cy, ppu, color, width, alpha = 1) {
     const { ctx } = S;
     ctx.save();
     ctx.globalAlpha = alpha;
@@ -307,7 +337,6 @@
     ctx.lineWidth = width;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    if (dash) ctx.setLineDash(dash);
     ctx.beginPath();
     const step = 1.5;
     for (let px = x0; px < x1 + step; px += step) {
@@ -331,24 +360,25 @@
     ctx.stroke();
     ctx.restore();
   }
-  function spike(L, i, color, on, hot, c, grow = 1) {
+  // senkrechter Strich von (x, y0) nach oben, Länge len
+  function bar(x, y0, len, color, width, alpha = 1) {
     const { ctx } = S;
-    const [x, yTop] = spikeTop(L, i);
-    const y = L.base + (yTop - L.base) * grow;
     ctx.save();
-    ctx.globalAlpha = on ? 1 : 0.35;
+    ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineCap = "round";
-    ctx.lineWidth = (hot ? 6 : 4.5) * L.k;
+    ctx.lineWidth = width;
     ctx.beginPath();
-    ctx.moveTo(x, L.base);
-    ctx.lineTo(x, y);
+    ctx.moveTo(x, y0);
+    ctx.lineTo(x, y0 - len);
     ctx.stroke();
     ctx.restore();
-    if (grow >= 1) {
-      K.handle(S, x, y, color, c, hot, 6.5);
-      K.label(S, K.fmt(comps()[i].a, 2), x, y - 16 * L.k, on ? c.ink : c.muted, { size: 12, align: "center", mono: true });
-    }
+  }
+  function spike(L, i, color, on, hot, c) {
+    const [x, y] = spikeTop(L, i);
+    bar(x, L.base, L.base - y, color, (hot ? 6 : 4.5) * L.k, on ? 1 : 0.35);
+    K.handle(S, x, y, color, c, hot, 6.5);
+    K.label(S, K.fmt(comps()[i].a, 2), x, y - 16 * L.k, on ? c.ink : c.muted, { size: 12, align: "center", mono: true });
   }
 
   function draw(now) {
@@ -374,44 +404,60 @@
     }
     K.label(S, "f", L.spec.x + L.spec.w + 2 * k, L.bottom + 14 * k, c.muted, { size: 12, align: "right", weight: 700 });
 
-    const ph = phaseOf(now);
-    const animI = anim ? anim.i : -1;
-
-    // dünne Kopien der zerlegten Komponenten im Signal, dann das Signal selbst
+    // dünne Kopien der herausgelösten Komponenten im Signal, dann das Signal selbst
     comps().forEach((comp, i) => {
-      const left = revealed(i) || (i === animI && ph.show > 0);
-      if (!left || !comp.on) return;
-      const a = i === animI ? Math.min(1, ph.glide * 2) : 1;
-      strokeWave(wave(comp), L.tx0, L.tx1, timeCy(L), timePpu(L), col[i], hover === i ? 2.2 : 1.4, 0.55 * a);
+      const ph = splitPhase(i, now);
+      if (ph.show <= 0 || !comp.on) return;
+      const a = Math.min(1, ph.glide * 2);
+      if (a > 0) strokeWave(wave(comp), L.tx0, L.tx1, timeCy(L), timePpu(L), col[i], hover === i ? 2.2 : 1.4, 0.55 * a);
     });
     strokeWave(total, L.tx0, L.tx1, timeCy(L), timePpu(L), c.ink, 2.8);
 
-    // Zeilen, Verbindungen und Spitzen
+    // Komponenten: in ihrer Zeile oder unterwegs dorthin
     comps().forEach((comp, i) => {
-      if (!revealed(i)) return;
+      const ph = splitPhase(i, now);
+      if (ph.show <= 0) return;
       const hot = hover === i;
-      const cy = rowCy(L, i);
-      K.line(S, [L.mx0, cy], [L.mx1, cy], c.grid, 1);
-      K.dot(S, L.mid.x + 8 * k, cy, col[i], comp.on ? 5 : 3);
-      strokeWave(wave(comp), L.mx0, L.mx1, cy, rowPpu(L), col[i], hot ? 3.4 : 2.5, comp.on ? 1 : 0.25);
-      spike(L, i, col[i], comp.on, hot, c);
+      if (ph.glide >= 1) {
+        const cy = rowCy(L, i);
+        K.line(S, [L.mx0, cy], [L.mx1, cy], c.grid, 1);
+        K.dot(S, L.mid.x + 8 * k, cy, col[i], comp.on ? 5 : 3);
+        strokeWave(wave(comp), L.mx0, L.mx1, cy, rowPpu(L), col[i], hot ? 3.4 : 2.5, comp.on ? 1 : 0.25);
+      } else {
+        const e = K.ease(ph.glide);
+        const lerp = (a, b) => a + (b - a) * e;
+        strokeWave(wave(comp), lerp(L.tx0, L.mx0), lerp(L.tx1, L.mx1), lerp(timeCy(L), rowCy(L, i)), lerp(timePpu(L), rowPpu(L)),
+          col[i], 2.5 + 0.6 * (1 - e), ph.show);
+      }
     });
 
-    // laufende Komponente beim Zerlegen
-    if (anim && ph) {
-      const i = animI;
-      const comp = comps()[i];
-      const color = col[i];
-      const e = K.ease(ph.glide);
-      const lerp = (a, b) => a + (b - a) * e;
-      if (ph.glide >= 1) {
-        K.line(S, [L.mx0, rowCy(L, i)], [L.mx1, rowCy(L, i)], c.grid, 1);
-        K.dot(S, L.mid.x + 8 * k, rowCy(L, i), color, 5);
+    // Amplituden: Strich an der Welle, Flug ins Spektrum, Spitze
+    comps().forEach((comp, i) => {
+      const ph = ampPhase(i, now);
+      if (ph.mark <= 0) return;
+      const on = comp.on;
+      if (ph.fly >= 1) spike(L, i, col[i], on, hover === i, c);
+      if (stage >= 2) return;
+      // Strich in der Zeile: wächst von der Mittellinie zur Wellenspitze, verschwindet nach dem Flug
+      const xc = crestX(L, comp);
+      const cy = rowCy(L, i);
+      const len = comp.a * rowPpu(L);
+      const markAlpha = 1 - ph.fade;
+      if (markAlpha > 0) {
+        K.line(S, [xc - 9 * k, cy - len], [xc + 9 * k, cy - len], col[i], 1.6, { alpha: markAlpha * ph.mark });
+        bar(xc, cy, len * K.ease(ph.mark), col[i], 3.5 * k, markAlpha);
+        if (ph.mark >= 1) K.label(S, K.fmt(comp.a, 2), xc + 12 * k, cy - len, c.ink, { size: 13, mono: true, alpha: markAlpha });
       }
-      strokeWave(wave(comp), lerp(L.tx0, L.mx0), lerp(L.tx1, L.mx1), lerp(timeCy(L), rowCy(L, i)), lerp(timePpu(L), rowPpu(L)),
-        color, 2.5 + 0.6 * (1 - e), ph.show);
-      if (ph.grow > 0) spike(L, i, color, comp.on, false, c, K.ease(ph.grow));
-    }
+      // fliegender Strich: Fuss und Länge wandern von der Zeile zur Spitze im Spektrum
+      if (ph.fly > 0 && ph.fly < 1) {
+        const e = K.ease(ph.fly);
+        const [sx] = spikeTop(L, i);
+        const x = xc + (sx - xc) * e;
+        const y0 = cy + (L.base - cy) * e;
+        const l = len + (comp.a * L.sppu - len) * e;
+        bar(x, y0, l, col[i], (3.5 + 1 * e) * k, on ? 1 : 0.35 + 0.65 * (1 - e));
+      }
+    });
   }
 
   // ---------- Schleife ----------
@@ -419,9 +465,9 @@
     if (panel.hidden || !root.classList.contains("applications-active")) return;
     const dt = lastNow ? Math.min(100, now - lastNow) : 16;
     lastNow = now;
-    if (anim) {
+    if (seq) {
       dirty = true;
-      if (phaseOf(now).done) { finishAnim(); syncButtons(); }
+      if (now - seq.start >= seqLen(seq.kind)) { finishSeq(); syncButtons(); }
     }
     const glideTo = (arr, i, target) => {
       const d = target - arr[i];
@@ -441,10 +487,11 @@
   // Was liegt unter dem Zeiger? Spitze (ziehen) oder Welle in ihrer Zeile (Klick = ein/aus)
   function hit(p) {
     const L = layout();
+    const now = performance.now();
     let best = null;
     let bestD = 16 * L.k;
     comps().forEach((comp, i) => {
-      if (!revealed(i)) return;
+      if (!hasSpike(i, now)) return;
       const [x, y] = spikeTop(L, i);
       if (p[1] < y - 14 * L.k || p[1] > L.base + 6 * L.k) return;
       const d = Math.abs(p[0] - x);
@@ -452,7 +499,7 @@
     });
     if (best) return best;
     for (let i = 0; i < N; i += 1) {
-      if (!revealed(i)) continue;
+      if (!inRow(i, now)) continue;
       if (p[0] >= L.mid.x && p[0] <= L.mx1 && p[1] >= rowY(L, i) && p[1] <= rowY(L, i) + L.rowH) return { type: "row", i };
     }
     return null;
@@ -510,23 +557,23 @@
   canvas.addEventListener("pointerleave", () => { if (!drag) setHover(null); });
 
   // ---------- Knöpfe ----------
-  els.split.addEventListener("click", () => split(performance.now()));
+  els.split.addEventListener("click", () => press(performance.now()));
   els.play.addEventListener("pointerdown", () => ensureAudio());
   els.play.addEventListener("click", () => togglePlay("sum"));
-  els.random.addEventListener("click", () => {
-    randomWave();
-    anim = null;
-    shown = 0;
+  function restart() {
+    seq = null;
+    stage = 0;
     syncButtons();
     changed();
+  }
+  els.random.addEventListener("click", () => {
+    randomWave();
+    restart();
   });
   els.reset.addEventListener("click", () => {
     stopSound();
     Object.assign(state, defaults());
-    anim = null;
-    shown = 0;
-    syncButtons();
-    changed();
+    restart();
   });
 
   syncButtons();
