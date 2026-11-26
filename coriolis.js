@@ -593,97 +593,351 @@
   let sPitchOff = 0;
   let sDist = 4.4;
 
-  // Flugzeug (fliegt die gleiche ballistische Bahn wie früher das Geschoss).
-  // Modell: +y = Flugrichtung, +z = oben (Seitenleitwerk), +x = rechter Flügel; etwa 1.7 Einheiten lang.
-  // Heckbild: liegt eine Datei heck.png (oder .jpg/.jpeg/.webp) neben index.html, erscheint sie auf beiden Seiten
-  // des Seitenleitwerks. Nur über einen Server (lokal oder GitHub Pages); per Doppelklick sperrt der Browser
-  // Bilder für 3D, dann bleibt das Leitwerk einfarbig.
+  // Flugzeug (fliegt die gleiche ballistische Bahn wie früher das Geschoss), etwa im Stil eines Kurzstrecken-Jets.
+  // Modell: +y = Flugrichtung, +z = oben (Seitenleitwerk), +x = rechter Flügel; 1.8 Einheiten lang (Nase bei +0.88).
+  // Heckbild: liegt eine Datei heck.png (oder .jpg/.jpeg/.webp) neben index.html, füllt sie das Seitenleitwerk
+  // auf beiden Seiten (zentriert, unverzerrt, an den Rändern beschnitten). Nur über einen Server (lokal oder
+  // GitHub Pages); per Doppelklick sperrt der Browser Bilder für 3D, dann bleibt das Leitwerk weiss.
   const projM = new THREE.Group();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x5a6470, 1.6));
-  const planeSun = new THREE.DirectionalLight(0xffffff, 1.4);
-  planeSun.position.set(0.4, 1, 0.3);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x58626c, 1.5));
+  const planeSun = new THREE.DirectionalLight(0xffffff, 1.6);
+  planeSun.position.set(0.5, 1, 0.35);
   scene.add(planeSun);
-  const planeMat = color => new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide });
-  const FIN_COL = 0xf0997b;
-  // flache Form aus Punkten (u, v); map legt fest, wie (u, v) im Modell liegt
-  function flat(points, map, mat) {
-    const shape = new THREE.Shape(points.map(([u, v]) => new THREE.Vector2(u, v)));
-    const g = new THREE.ShapeGeometry(shape);
-    g.applyMatrix4(map);
+  const phong = opts => new THREE.MeshPhongMaterial({ shininess: 45, specular: 0x2a2a2a, side: THREE.DoubleSide, ...opts });
+  const PC = { white: 0xf6f8f9, wing: 0xcdd3d8, metal: 0xa9b1b8, dark: 0x262c33, fairing: 0xdfe3e6 };
+
+  // Rotationskörper entlang y: stations = [{ y, r, c }] (c = Höhe der Mittelachse), uv = (Länge, Winkel)
+  function revolve(stations, K, mat, at = [0, 0, 0]) {
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const y0 = stations[0].y;
+    const y1 = stations[stations.length - 1].y;
+    stations.forEach(st => {
+      for (let k = 0; k <= K; k += 1) {
+        const phi = (k / K) * Math.PI * 2;   // 0 = oben, π/2 = rechts
+        pos.push(at[0] + st.r * Math.sin(phi), at[1] + st.y, at[2] + (st.c || 0) + st.r * Math.cos(phi));
+        uv.push((st.y - y0) / ((y1 - y0) || 1), k / K);
+      }
+    });
+    for (let j = 0; j < stations.length - 1; j += 1) {
+      for (let k = 0; k < K; k += 1) {
+        const a = j * (K + 1) + k;
+        const b = a + K + 1;
+        idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
     g.computeVertexNormals();
     return new THREE.Mesh(g, mat);
   }
-  const IN_XY = new THREE.Matrix4();                                           // Flügel: (u, v) → (x, y)
-  const IN_YZ = new THREE.Matrix4().set(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1);   // Leitwerk: (u, v) → (y, z)
-  (() => {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 1.2, 20), planeMat(0xf4f6f7));
-    projM.add(body);
-    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), planeMat(0xf4f6f7));
-    nose.scale.y = 2.2;
-    nose.position.y = 0.6;
-    projM.add(nose);
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.38, 20), planeMat(0xf4f6f7));
-    tail.rotation.x = Math.PI;
-    tail.position.y = -0.79;
-    projM.add(tail);
-    const cockpit = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), planeMat(0x2b4d6b));
-    cockpit.scale.set(1.3, 1.6, 0.7);
-    cockpit.position.set(0, 0.72, 0.075);
-    projM.add(cockpit);
-    const wing = [[0, 0.22], [0.78, -0.12], [0.78, -0.24], [0, -0.14]];
-    const mirror = pts => pts.map(([u, v]) => [-u, v]).reverse();
-    projM.add(flat(wing, IN_XY, planeMat(0xc4ccd2)), flat(mirror(wing), IN_XY, planeMat(0xc4ccd2)));
-    const stab = [[0, -0.62], [0.3, -0.8], [0.3, -0.88], [0, -0.84]];
-    projM.add(flat(stab, IN_XY, planeMat(0xc4ccd2)), flat(mirror(stab), IN_XY, planeMat(0xc4ccd2)));
+
+  // Tragfläche mit symmetrischem NACA-Profil: sections = [{ le: [x, y, z], c, t, ax }]
+  // le = Vorderkante, c = Profiltiefe (nach hinten, −y), t = relative Dicke, ax = Richtung der Dicke
+  const naca = (s, t) => 5 * t * (0.2969 * Math.sqrt(s) - 0.126 * s - 0.3516 * s * s + 0.2843 * s ** 3 - 0.1036 * s ** 4);
+  function surface(sections, mat, uvOf = null) {
+    const NS = 20;
+    const ss = Array.from({ length: NS + 1 }, (_, i) => (1 - Math.cos((Math.PI * i) / NS)) / 2);
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const pt = (sec, s, side) => {
+      const h = naca(s, sec.t) * sec.c * side;
+      return [sec.le[0] + sec.ax[0] * h, sec.le[1] - s * sec.c + sec.ax[1] * h, sec.le[2] + sec.ax[2] * h];
+    };
+    const put = (p, side) => { pos.push(...p); uv.push(...(uvOf ? uvOf(p, side) : [0, 0])); };
+    // zwei Häute (side = +1 / −1), je eigene Punkte, damit jede Seite ihre eigenen Bildkoordinaten hat
+    [1, -1].forEach(side => {
+      const base = pos.length / 3;
+      sections.forEach(sec => ss.forEach(s => put(pt(sec, s, side), side)));
+      for (let j = 0; j < sections.length - 1; j += 1) {
+        for (let i = 0; i < NS; i += 1) {
+          const a = base + j * (NS + 1) + i;
+          const c = a + NS + 1;
+          idx.push(a, c, a + 1, a + 1, c, c + 1);
+        }
+      }
+    });
+    // Deckel an beiden Enden
+    [0, sections.length - 1].forEach(j => {
+      const base = pos.length / 3;
+      ss.forEach(s => put(pt(sections[j], s, 1), 1));
+      ss.forEach(s => put(pt(sections[j], s, -1), -1));
+      for (let i = 0; i < NS; i += 1) {
+        const a = base + i;
+        const c = a + NS + 1;
+        idx.push(a, c, a + 1, a + 1, c, c + 1);
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return new THREE.Mesh(g, mat);
+  }
+  const UP = [0, 0, 1];
+  const SIDE = [1, 0, 0];
+  const mirrorX = secs => secs.map(s => ({ ...s, le: [-s.le[0], s.le[1], s.le[2]], ax: [-s.ax[0], s.ax[1], s.ax[2]] }));
+
+  // ---------- Rumpf ----------
+  const FR = 0.095;                     // Rumpfradius
+  const NOSE_Y = 0.88;
+  const TAIL_Y = -0.92;
+  const fuselageStations = (() => {
+    const st = [];
+    // Nase: Ellipsoid, leicht nach unten gezogen
+    const LN = 0.27;
+    for (let i = 0; i <= 26; i += 1) {
+      const q = (1 - Math.cos((Math.PI * i) / 26)) / 2;           // 0 = Spitze, 1 = Ende der Nase
+      st.push({ y: NOSE_Y - q * LN, r: FR * Math.pow(1 - Math.pow(1 - q, 2.15), 1 / 2.15), c: -0.013 * (1 - q) ** 2 });
+    }
+    // zylindrischer Teil
+    for (let y = NOSE_Y - LN - 0.06; y > -0.4; y -= 0.06) st.push({ y, r: FR, c: 0 });
+    // Heck: verjüngt und nach oben gezogen (oben fast gerade, unten steil)
+    for (let i = 0; i <= 24; i += 1) {
+      const q = i / 24;
+      st.push({ y: -0.4 - q * (-0.4 - TAIL_Y), r: FR * (1 - 0.8 * Math.pow(q, 1.35)), c: 0.058 * Math.pow(q, 1.6) });
+    }
+    return st.sort((a, b) => a.y - b.y);
   })();
-  // Seitenleitwerk (u = vorwärts, v = oben)
-  const FIN = [[-0.5, 0.06], [-0.78, 0.5], [-0.93, 0.5], [-0.9, 0.06]];
-  const fin = flat(FIN, IN_YZ, planeMat(FIN_COL));
-  projM.add(fin);
+
+  // Bemalung des Rumpfs: Fenster, Cockpitscheiben, Türen, Zierlinie, grauer Bauch.
+  // Leinwand: x entlang der Länge (Heck → Nase), y rund herum (0° = oben, 90° = rechts, 270° = links).
+  function fuselageTexture() {
+    const W = 2048;
+    const H = 1024;
+    const c = document.createElement("canvas");
+    c.width = W;
+    c.height = H;
+    const x = c.getContext("2d");
+    const X = y => ((y - TAIL_Y) / (NOSE_Y - TAIL_Y)) * W;
+    const A = deg => (deg / 360) * H;
+    x.fillStyle = "#f6f8f9";
+    x.fillRect(0, 0, W, H);
+    // Bauch hellgrau mit weichem Übergang
+    const belly = x.createLinearGradient(0, A(112), 0, A(248));
+    belly.addColorStop(0, "rgba(205,212,218,0)");
+    belly.addColorStop(0.16, "rgba(205,212,218,1)");
+    belly.addColorStop(0.84, "rgba(205,212,218,1)");
+    belly.addColorStop(1, "rgba(205,212,218,0)");
+    x.fillStyle = belly;
+    x.fillRect(0, A(112), W, A(136));
+    // beide Seiten gleich, links gespiegelt (Winkel → 360° − Winkel)
+    const sides = [deg => A(deg), deg => A(360 - deg)];
+    sides.forEach(Y => {
+      // Zierlinie in der Farbe der App, vorne schmal auslaufend
+      x.fillStyle = "#008f8c";
+      x.beginPath();
+      x.moveTo(X(-0.66), Y(99));
+      x.lineTo(X(0.58), Y(99));
+      x.lineTo(X(0.70), Y(101));
+      x.lineTo(X(0.58), Y(104.5));
+      x.lineTo(X(-0.66), Y(104.5));
+      x.closePath();
+      x.fill();
+      // Passagierfenster
+      x.fillStyle = "#26323d";
+      for (let y = -0.47; y <= 0.55; y += 0.0245) {
+        if (Math.abs(y - 0.07) < 0.03) continue;   // Platz für die Notausgänge über dem Flügel
+        const w = 0.011 * (W / (NOSE_Y - TAIL_Y));
+        const top = Math.min(Y(73), Y(83));
+        const h = Math.abs(Y(83) - Y(73));
+        x.beginPath();
+        if (x.roundRect) x.roundRect(X(y) - w / 2, top, w, h, w / 2.2); else x.rect(X(y) - w / 2, top, w, h);
+        x.fill();
+      }
+      // Türen (Umriss) und Notausgänge
+      x.strokeStyle = "rgba(60,70,80,0.55)";
+      x.lineWidth = 3;
+      const door = (y, w, d0, d1) => {
+        const top = Math.min(Y(d0), Y(d1));
+        x.beginPath();
+        if (x.roundRect) x.roundRect(X(y) - w / 2, top, w, Math.abs(Y(d1) - Y(d0)), 6); else x.rect(X(y) - w / 2, top, w, Math.abs(Y(d1) - Y(d0)));
+        x.stroke();
+      };
+      door(0.585, 44, 58, 104);
+      door(-0.5, 44, 58, 104);
+      door(0.04, 22, 68, 90);
+      door(0.10, 22, 68, 90);
+      // Cockpitscheiben: Frontscheibe, Seitenscheibe und kleines hinteres Fenster pro Seite (y = Länge, Grad = Winkel)
+      x.fillStyle = "#1c2733";
+      [
+        [[0.772, 16], [0.758, 46], [0.73, 48], [0.742, 18]],
+        [[0.754, 50], [0.738, 74], [0.712, 76], [0.724, 52]],
+        [[0.707, 56], [0.699, 74], [0.683, 75], [0.689, 57]]
+      ].forEach(pane => {
+        x.beginPath();
+        pane.forEach(([y, d], i) => (i ? x.lineTo(X(y), Y(d)) : x.moveTo(X(y), Y(d))));
+        x.closePath();
+        x.fill();
+      });
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.flipY = false;
+    tex.anisotropy = R.capabilities.getMaxAnisotropy();
+    return tex;
+  }
+  projM.add(revolve(fuselageStations, 64, phong({ map: fuselageTexture() })));
+  // Hilfsturbine: dunkle Öffnung ganz hinten
+  const apu = new THREE.Mesh(new THREE.CircleGeometry(FR * 0.2 * 0.95, 20), phong({ color: PC.dark }));
+  apu.rotation.x = Math.PI / 2;
+  apu.position.set(0, TAIL_Y - 0.001, 0.058);
+  projM.add(apu);
+  // Flügel-Rumpf-Verkleidung unter dem Rumpf
+  const fairing = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), phong({ color: PC.fairing }));
+  fairing.scale.set(0.086, 0.27, 0.052);
+  fairing.position.set(0, 0.09, -0.06);
+  projM.add(fairing);
+
+  // ---------- Flügel ----------
+  const wingMat = phong({ color: PC.wing });
+  const wingR = [
+    { le: [0.03, 0.245, -0.052], c: 0.33, t: 0.14, ax: UP },
+    { le: [0.31, 0.098, -0.027], c: 0.19, t: 0.12, ax: UP },
+    { le: [0.85, -0.19, 0.020], c: 0.072, t: 0.10, ax: UP }
+  ];
+  // Winglet: von der Flügelspitze nach oben, leicht nach aussen geneigt
+  const wingletR = [
+    { le: [0.85, -0.192, 0.018], c: 0.07, t: 0.09, ax: SIDE },
+    { le: [0.875, -0.268, 0.135], c: 0.026, t: 0.08, ax: SIDE }
+  ];
+  projM.add(surface(wingR, wingMat), surface(mirrorX(wingR), wingMat));
+  projM.add(surface(wingletR, wingMat), surface(mirrorX(wingletR), wingMat));
+
+  // Höhenleitwerk
+  const stabR = [
+    { le: [0.02, -0.655, 0.03], c: 0.175, t: 0.11, ax: UP },
+    { le: [0.30, -0.83, 0.058], c: 0.065, t: 0.09, ax: UP }
+  ];
+  projM.add(surface(stabR, wingMat), surface(mirrorX(stabR), wingMat));
+
+  // ---------- Triebwerke ----------
+  const nacelleMat = phong({ color: 0xeceff1 });
+  const metalMat = phong({ color: PC.metal, shininess: 80 });
+  const darkMat = phong({ color: PC.dark });
+  function engine(xs) {
+    const at = [xs, 0.235, -0.105];
+    const g = new THREE.Group();
+    // Gondel: Einlauflippe, dickste Stelle vorne, nach hinten schlanker
+    g.add(revolve([
+      { y: -0.205, r: 0.044 }, { y: -0.18, r: 0.049 }, { y: -0.12, r: 0.0565 }, { y: -0.05, r: 0.058 },
+      { y: -0.015, r: 0.0555 }, { y: -0.004, r: 0.052 }, { y: 0, r: 0.0485 }
+    ], 40, nacelleMat, at));
+    // Einlauflippe (Metall) und Innenwand
+    g.add(revolve([{ y: -0.004, r: 0.0522 }, { y: 0.0005, r: 0.0487 }, { y: -0.004, r: 0.0465 }], 40, metalMat, at));
+    g.add(revolve([{ y: -0.04, r: 0.0462 }, { y: -0.002, r: 0.0466 }], 40, darkMat, at));
+    // Fan und Spinner
+    const fan = new THREE.Mesh(new THREE.CircleGeometry(0.0462, 40), phong({ color: 0x3a4149 }));
+    fan.rotation.x = -Math.PI / 2;
+    fan.position.set(at[0], at[1] - 0.04, at[2]);
+    g.add(fan);
+    g.add(revolve([{ y: -0.04, r: 0.0135 }, { y: -0.03, r: 0.011 }, { y: -0.02, r: 0.006 }, { y: -0.014, r: 0 }], 24, metalMat, at));
+    // Düse mit Kern
+    g.add(revolve([{ y: -0.26, r: 0 }, { y: -0.245, r: 0.012 }, { y: -0.225, r: 0.024 }, { y: -0.2, r: 0.03 }], 28, metalMat, at));
+    g.add(revolve([{ y: -0.206, r: 0.0435 }, { y: -0.2, r: 0.0425 }], 40, darkMat, at));
+    // Pylon zum Flügel
+    const sx = Math.sign(xs) || 1;
+    g.add(surface([
+      { le: [xs, 0.19, -0.056], c: 0.2, t: 0.075, ax: [sx, 0, 0] },
+      { le: [xs, 0.11, -0.03], c: 0.15, t: 0.075, ax: [sx, 0, 0] }
+    ], wingMat));
+    return g;
+  }
+  projM.add(engine(0.285), engine(-0.285));
+
+  // ---------- Seitenleitwerk mit Heckbild ----------
+  const finSecs = [
+    { le: [0, -0.5, 0.065], c: 0.36, t: 0.1, ax: SIDE },
+    { le: [0, -0.712, 0.36], c: 0.14, t: 0.08, ax: SIDE }
+  ];
+  // Bildkoordinaten: Seitenansicht (y nach vorne, z nach oben) im Rechteck um das Leitwerk.
+  // Die Leinwand hat zwei Hälften: links für die rechte Seite (+x), rechts für die linke Seite (−x).
+  // Auf der linken Seite läuft vorne im Bild nach links; darum steht dort das Bild gespiegelt,
+  // so ist es von beiden Seiten lesbar und sitzt beidseitig in der Mitte des (gepfeilten) Leitwerks.
+  const FY0 = -0.86;
+  const FY1 = -0.5;
+  const FZ0 = 0.065;
+  const FZ1 = 0.36;
+  const finUv = (p, side) => {
+    const u = (p[1] - FY0) / (FY1 - FY0);
+    return [(side > 0 ? 0 : 0.5) + 0.5 * u, (p[2] - FZ0) / (FZ1 - FZ0)];
+  };
+  const FIN_W = Math.round((512 * (FY1 - FY0)) / (FZ1 - FZ0));   // Breite einer Hälfte
+  const finCanvas = document.createElement("canvas");
+  finCanvas.height = 512;
+  finCanvas.width = 2 * FIN_W;
+  const finCtx = finCanvas.getContext("2d");
+  finCtx.fillStyle = "#f6f8f9";
+  finCtx.fillRect(0, 0, finCanvas.width, finCanvas.height);
+  const finTex = new THREE.CanvasTexture(finCanvas);
+  finTex.colorSpace = THREE.SRGBColorSpace;
+  finTex.anisotropy = R.capabilities.getMaxAnisotropy();
+  projM.add(surface(finSecs, phong({ map: finTex }), finUv));
   inert.add(projM);
-  // Bild auf beide Seiten des Leitwerks, jeweils lesbar (links gespiegelt), eingepasst ohne Verzerrung
+
+  // Sichtbarer Teil des Leitwerks (über dem Rumpf) als Vieleck in Leinwand-Pixeln
+  function finOutline() {
+    const zb = 0.088;   // Oberkante des Rumpfs unter dem Leitwerk
+    const [r, t] = finSecs;
+    const at = (a, b, z) => a + ((b - a) * (z - r.le[2])) / (t.le[2] - r.le[2]);
+    const pts = [
+      [at(r.le[1], t.le[1], zb), zb], [t.le[1], t.le[2]],
+      [t.le[1] - t.c, t.le[2]], [at(r.le[1] - r.c, t.le[1] - t.c, zb), zb]
+    ];
+    return pts.map(([y, z]) => [((y - FY0) / (FY1 - FY0)) * FIN_W, (1 - (z - FZ0) / (FZ1 - FZ0)) * finCanvas.height]);
+  }
+  // Bild so gross, dass es das ganze sichtbare Leitwerk bedeckt, zentriert auf dessen Schwerpunkt, ohne Verzerrung
+  function paintFin(img) {
+    const tmp = document.createElement("canvas");
+    tmp.width = finCanvas.width;
+    tmp.height = finCanvas.height;
+    const x = tmp.getContext("2d");
+    x.fillStyle = "#f6f8f9";
+    x.fillRect(0, 0, tmp.width, tmp.height);
+    const poly = finOutline();
+    let area = 0;
+    let cx = 0;
+    let cy = 0;
+    poly.forEach((p, i) => {
+      const q = poly[(i + 1) % poly.length];
+      const cr = p[0] * q[1] - q[0] * p[1];
+      area += cr;
+      cx += (p[0] + q[0]) * cr;
+      cy += (p[1] + q[1]) * cr;
+    });
+    cx /= 3 * area;
+    cy /= 3 * area;
+    // etwas grösser, damit am Rand nichts Weisses durchschimmert
+    const sc = 1.04 * Math.max(...poly.map(([px, py]) => Math.max((2 * Math.abs(px - cx)) / img.width, (2 * Math.abs(py - cy)) / img.height)));
+    const w = img.width * sc;
+    const h = img.height * sc;
+    [[0, 1], [FIN_W, -1]].forEach(([x0, flip]) => {
+      x.save();
+      x.beginPath();
+      x.rect(x0, 0, FIN_W, tmp.height);
+      x.clip();
+      x.translate(x0 + cx, cy);
+      x.scale(flip, 1);
+      x.drawImage(img, -w / 2, -h / 2, w, h);
+      x.restore();
+    });
+    try {
+      x.getImageData(0, 0, 1, 1);   // per Doppelklick (file://) ist das Bild gesperrt: dann bleibt das Leitwerk weiss
+    } catch (_) {
+      return;
+    }
+    finCtx.drawImage(tmp, 0, 0);
+    finTex.needsUpdate = true;
+  }
   (function loadTailImage(names) {
     if (!names.length) return;
     const img = new Image();
-    img.onload = () => {
-      const us = FIN.map(q => q[0]);
-      const vs = FIN.map(q => q[1]);
-      const u0 = Math.min(...us);
-      const u1 = Math.max(...us);
-      const v0 = Math.min(...vs);
-      const v1 = Math.max(...vs);
-      const c = document.createElement("canvas");
-      c.height = 256;
-      c.width = Math.round(256 * (u1 - u0) / (v1 - v0));
-      const x = c.getContext("2d");
-      x.fillStyle = "#f0997b";
-      x.fillRect(0, 0, c.width, c.height);
-      const sc = Math.min(c.width / img.width, c.height / img.height) * 0.92;
-      const w = img.width * sc;
-      const h = img.height * sc;
-      x.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
-      try {
-        x.getImageData(0, 0, 1, 1);   // per Doppelklick (file://) ist das Bild gesperrt: dann ohne Bild
-      } catch (_) {
-        return;
-      }
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      [1, -1].forEach(side => {
-        const g = new THREE.ShapeGeometry(new THREE.Shape(FIN.map(([u, v]) => new THREE.Vector2(u, v))));
-        const uv = g.attributes.uv;
-        const pos = g.attributes.position;
-        for (let i = 0; i < uv.count; i += 1) {
-          // Blick von rechts (+x): vorne ist rechts im Bild; von links umgekehrt
-          const fu = (pos.getX(i) - u0) / (u1 - u0);
-          uv.setXY(i, side > 0 ? fu : 1 - fu, (pos.getY(i) - v0) / (v1 - v0));
-        }
-        g.applyMatrix4(IN_YZ);
-        g.translate(side * 0.004, 0, 0);
-        const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: tex, side: side > 0 ? THREE.FrontSide : THREE.BackSide }));
-        projM.add(m);
-      });
-    };
+    img.onload = () => paintFin(img);
     img.onerror = () => loadTailImage(names.slice(1));
     img.src = `./${names[0]}`;
   })(["heck.png", "heck.jpg", "heck.jpeg", "heck.webp"]);
