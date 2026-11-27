@@ -422,7 +422,7 @@
   // ---------- Seite «Aus dem Weltraum»: Erde von aussen, echte Distanzen ----------
   // Geplant: Grosskreis vom Abschussort in Schussrichtung bis zum Ziel.
   // Tatsächlich: gleiche Geschwindigkeit, aber die Flugrichtung dreht laufend um 2Ω·sin φ (waagrechter Anteil der
-  // Coriolis-Kraft), φ = Breite unter dem Flugzeug. Nordhalbkugel nach rechts, Südhalbkugel nach links.
+  // Corioliskraft), φ = Breite unter dem Flugzeug. Nordhalbkugel nach rechts, Südhalbkugel nach links.
   // Für kurze Distanzen ist das genau das Modell der Seite «Auf der Erde».
   const DEG = Math.PI / 180;
   const HOME_LON = 8 * DEG;                 // Abschussort in der Schweiz; der Breitengrad kommt vom Regler
@@ -1451,7 +1451,7 @@
     const flying = tau < 1;
     projBall.position.copy(pAt);
     projBall.visible = flying;
-    // Geschwindigkeit v (relativ zur Erde) und Coriolis-Kraft F = −2m·Ω×v (nur die Richtung, Ω entlang +y)
+    // Geschwindigkeit v (relativ zur Erde) und Corioliskraft F = −2m·Ω×v (nur die Richtung, Ω entlang +y)
     const F = vTmp.crossVectors(v, Y);
     vArrow.visible = vLabel.visible = state.vis.vel && flying;
     fArrow.visible = fLabel.visible = state.vis.acc && flying && F.length() > 0.02;
