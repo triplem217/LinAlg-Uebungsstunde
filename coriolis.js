@@ -60,7 +60,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
-      omega: true, vel: true, acc: true, scompass: true },   // die letzten vier: Seite «Aus dem Weltraum»
+      omega: true, vel: true, acc: true },   // die letzten drei: Seite «Aus dem Weltraum»
     space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Schussweite in km, Skalierung der Erddrehung
     globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
@@ -499,8 +499,7 @@
     return m;
   };
   const sDyn = new THREE.Group();           // erdfest: Bahnen und Marken (neu bei jeder Einstellung)
-  const sCompass = new THREE.Group();       // erdfester Kompass um den Abschussort
-  sSpin.add(sDyn, sCompass);
+  sSpin.add(sDyn);
   const projBall = new THREE.Mesh(new THREE.SphereGeometry(0.016, 20, 12), new THREE.MeshBasicMaterial({ color: COL.coral }));
   const vArrow = makeArrow(COL.coral, 0.0035, 0.012, 0.04);
   const fArrow = makeArrow(COL.dist, 0.0035, 0.012, 0.04);
@@ -524,24 +523,6 @@
       list.push(m);
     }
     return list;
-  }
-  function buildCompass() {
-    clean(sCompass);
-    const RHO = 0.3;                        // Ringradius auf der Kugel, rund 1900 km
-    const LB = ["N", "30", "60", "O", "120", "150", "S", "210", "240", "W", "300", "330"];
-    const v = [];
-    const push = (a, b) => v.push(a.x, a.y, a.z, b.x, b.y, b.z);
-    for (let d = 0; d < 360; d += 2) push(geoPoint(RHO, d * DEG, 1.003), geoPoint(RHO, (d + 2) * DEG, 1.003));
-    for (let d = 0; d < 360; d += 10) {
-      const maj = d % 30 === 0;
-      push(geoPoint(RHO, d * DEG, 1.003), geoPoint(RHO + (maj ? 0.035 : 0.018), d * DEG, 1.003));
-      if (maj) {
-        const sprite = txt(LB[d / 30], "#5DCAA5", 0.07);
-        sprite.position.copy(geoPoint(RHO + 0.07, d * DEG, 1.01));
-        sCompass.add(sprite);
-      }
-    }
-    sCompass.add(segments(v, COL.teal, 0.95));
   }
   function rebuildSpace() {
     clean(sDyn);
@@ -587,7 +568,6 @@
     const goal = planned[SN].clone().multiplyScalar(1.004);
     sDyn.add(flatMark(new THREE.RingGeometry(0.014, 0.022, 32), COL.teal, goal, goal.clone().normalize()));
     sDyn.add(flatMark(new THREE.CircleGeometry(0.014, 24), 0xd3d1c7, sp.P.clone().multiplyScalar(1.004), sp.P));
-    buildCompass();
   }
   let sYawOff = 0;
   let sPitchOff = 0;
@@ -1148,7 +1128,6 @@
     els.hud.hidden = state.page !== "example" || !state.vis.hud;
     els.mm.hidden = globe || (!space && !state.vis.mm);   // im Weltraum immer da
     omegaGroup.visible = state.vis.omega;
-    sCompass.visible = state.vis.scompass;
     gStars.visible = state.vis.stars;
     globeAxis.visible = state.globe.axis;
     tiltRef.visible = state.globe.axis;
