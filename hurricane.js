@@ -691,7 +691,32 @@
   let dist = DIST0;
   let dist0 = dist;
   // Bezugspunkt der Kamera: das Zentrum, mit Zugbahn die Mitte der Bahn (so ist der ganze Weg im Bild)
-  const camRef = () => (st.track ? onSphere(st.lat * DEG, (st.lon - TRACK_LON / 2) * DEG) : startBasis().c);
+  // Nach einem Klick auf den Sturm schwebt die Kamera über ihm und folgt ihm (follow).
+  let follow = false;
+  let flight = null;                       // laufender Flug der Kamera über den Sturm
+  const HOVER_DIST = 2.25;                 // Abstand über dem Sturm: ganz im Bild, gut gross
+  const HOVER_MS = 1400;
+  const camRef = () => (follow ? centerAt(tPlay)
+    : st.track ? onSphere(st.lat * DEG, (st.lon - TRACK_LON / 2) * DEG) : startBasis().c);
+  const latLon = v => [Math.asin(K.clamp(v.y / v.length(), -1, 1)), Math.atan2(-v.z, v.x)];
+  const wrapPi = a => Math.atan2(Math.sin(a), Math.cos(a));
+  function hoverStorm() {
+    // vom jetzigen Blick aus (kein Sprung) weich senkrecht über das Zentrum fliegen
+    const [cLat, cLon] = latLon(cam.position);
+    follow = true;
+    const [rLat, rLon] = latLon(camRef());
+    pitchOff = cLat - rLat;
+    yawOff = wrapPi(cLon - rLon);
+    flight = { start: performance.now(), p0: pitchOff, y0: yawOff, d0: dist };
+  }
+  function stepFlight() {
+    if (!flight) return;
+    const k = K.ease(Math.min(1, (performance.now() - flight.start) / HOVER_MS));
+    pitchOff = flight.p0 * (1 - k);
+    yawOff = flight.y0 * (1 - k);
+    dist = flight.d0 + (HOVER_DIST - flight.d0) * k;
+    if (k >= 1) flight = null;
+  }
   function placeCamera() {
     const c = camRef();
     const lat = Math.asin(K.clamp(c.y, -1, 1)) + pitchOff;
@@ -747,6 +772,8 @@
   els.speed.addEventListener("input", () => { st.speed = SPEEDS[Number(els.speed.value)]; labels(); });
   [["lat", els.lat], ["lon", els.lon]].forEach(([key, inp]) => inp.addEventListener("input", () => {
     st[key] = Number(inp.value);
+    follow = false;
+    flight = null;
     yawOff = 0;
     pitchOff = 0;
     needRebuild = true;
@@ -757,6 +784,8 @@
   els.track.addEventListener("change", () => {
     st.track = els.track.checked;
     if (st.track) { st.lat = 15; st.lon = -20; }
+    follow = false;
+    flight = null;
     yawOff = 0;
     pitchOff = 0;
     dist = st.track ? 3.1 : DIST0;          // mit Zugbahn etwas weiter weg, damit Start und Ziel im Bild sind
@@ -791,8 +820,13 @@
     const disc = b * b - (o.lengthSq() - 1);
     if (disc < 0) return;
     const hit = o.clone().addScaledVector(d, -b - Math.sqrt(disc)).normalize();
-    // Kamera bleibt, wo sie ist: Offsets so anpassen, dass sich der Blick nicht ändert
+    // Klick auf den Sturm selbst: darüber schweben
+    if (hit.angleTo(centerAt(tPlay)) < 0.75 * R_OUT * U) { hoverStorm(); return; }
+    // sonst wird das Zentrum dorthin versetzt; die Kamera bleibt, wo sie ist (Offsets so anpassen,
+    // dass sich der Blick nicht ändert)
     const old = camRef();
+    follow = false;
+    flight = null;
     const oLat = Math.asin(K.clamp(old.y, -1, 1));
     const oLon = Math.atan2(-old.z, old.x);
     st.lat = Math.round(K.clamp(Math.asin(K.clamp(hit.y, -1, 1)) / DEG, -60, 60));
@@ -912,6 +946,7 @@
     updateForces(t, frac);
     updateCori(t, frac);
     updateTrack(t);
+    stepFlight();
     placeCamera();
     R.render(scene, cam);
     hud(t);
@@ -942,6 +977,8 @@
 
   function reset() {
     Object.assign(st, defaults());
+    follow = false;
+    flight = null;
     tPlay = 0;
     yawOff = 0;
     pitchOff = 0;
@@ -960,12 +997,13 @@
     hud: () => st.vis.hud,
     resize(w, h) { cam.aspect = w / h; cam.updateProjectionMatrix(); },
     rotate(dx, dy) {
+      flight = null;
       const k = 0.006 * K.clamp((dist - 1) / 1.2, 0.08, 1);
       yawOff -= dx * k;
       pitchOff = K.clamp(pitchOff + dy * k, -2.6, 2.6);
     },
-    pinchStart() { dist0 = dist; },
+    pinchStart() { flight = null; dist0 = dist; },
     pinch(ratio) { dist = K.clamp(dist0 * ratio, 1.03, 8); },
-    wheel(dy) { dist = 1 + K.clamp((dist - 1) * Math.exp(dy * 0.0012), 0.03, 7); }
+    wheel(dy) { flight = null; dist = 1 + K.clamp((dist - 1) * Math.exp(dy * 0.0012), 0.03, 7); }
   });
 })();
