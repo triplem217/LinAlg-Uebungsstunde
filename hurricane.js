@@ -11,8 +11,10 @@
   // So strömt die Luft spiralförmig ein: gegen den Uhrzeigersinn im Norden, im Uhrzeigersinn im Süden,
   // ohne Erddrehung (oder am Äquator) gerade ins Zentrum. In der Augenwand steigt die Luft auf: Die Pakete
   // verschwinden dort und strömen am Rand neu ein.
-  // Ablauf (Modellzeit 72 h): ruhige Luft → Tief entsteht → Einströmen → Spirale wächst → voller Hurrikan.
-  // Die Rechnung ist deterministisch (fester Zufallsstartwert); zurückspulen = von vorne neu rechnen.
+  // Über den ganzen Globus fliessen die globalen Winde (Passat, Westwinde, polare Ostwinde, wandernde Wellen
+  // und Wirbel). Ablauf (Modellzeit 96 h): 24 h nur globale Winde → Störung im Passat → Tief entsteht →
+  // Einströmen → Spirale wächst → voller Hurrikan. Der Sturm selbst wird ab 24 h 72 h lang gerechnet.
+  // Die Rechnung ist deterministisch (fester Zufallsstartwert); zurückspulen = ab Momentaufnahme neu rechnen.
 
   const C = window.LinlabCoriolis;
   if (!C || !C.kit) return;
@@ -42,7 +44,9 @@
   const NT = 40;                        // davon mit ganzer Bahn (Trajektorien)
   const TRAIL = 30;                     // Schweif: so viele Rechenschritte (1.5 h)
   const OLD_FADE = 10 * 3600;           // abgeschlossene Bahnen blenden in 10 h aus
-  const PLAY_SECONDS = 45;              // 72 h dauern im Bild 45 s (Tempo ×1)
+  const T0 = 24 * 3600;                 // ab hier entsteht der Sturm (vorher nur globale Winde)
+  const T_TOTAL = T0 + HOURS * 3600;    // ganzer Ablauf: 96 h
+  const PLAY_SECONDS = 60;              // 96 h dauern im Bild 60 s (Tempo ×1)
   const SPEEDS = [0.5, 1, 2, 4];
   const NB = 48;                        // Radien für die Drehung der Wolken
   const CLOUD_CYCLE = 3 * 3600;         // Wolkenmuster: jede Schicht dreht 3 h mit dem Wind, dann Überblendung
@@ -50,16 +54,19 @@
   const R_CLOUD = 700e3;
   const DRAW = 3;                       // im Bild 3× vergrössert (gerechnet wird in echter Grösse)
   const U = DRAW / RE;                  // Meter → Bildeinheiten (Erdradius = 1)
-  const TRACK_LON = 40;                 // der Sturm zieht in 72 h 40° Länge nach Westen (Kapverden → Karibik)
+  const TRACK_LON = 40;                 // der Sturm zieht in 96 h 40° Länge nach Westen (Kapverden → Karibik)
   const CORI_EVERY = 15;                // Corioliskraft-Pfeil an jedem 15. Paket
-  const PHASES = [[0, "Ruhige Luft"], [6, "Tief entsteht"], [20, "Einströmen"], [32, "Spirale wächst"], [54, "Voller *"]];
+  const PHASES = [[0, "Globale Winde"], [24, "Störung im Passat"], [30, "Tief entsteht"], [44, "Einströmen"], [56, "Spirale wächst"], [78, "Voller *"]];
+  const NPB = 36;                       // Radien für das Windprofil des Sturms (koppelt die globalen Winde an)
 
   const smooth = (a, b, x) => { const t = K.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-  const dpAt = t => DP_MAX * smooth(6 * 3600, 54 * 3600, t);
+  const dpAt = tau => DP_MAX * smooth(6 * 3600, 54 * 3600, tau);       // tau = Zeit seit Beginn des Sturms
+  const stormTime = t => K.clamp(t - T0, 0, HOURS * 3600);
+  const fadeIn = t => (t <= T0 ? 0 : smooth(0, 8 * 3600, t - T0));        // Sturm blendet weich ein
 
   // ---------- Zustand (wird nicht gespeichert) ----------
   const defaults = () => ({ lat: 15, lon: -20, rot: true, speed: 1,
-    vis: { parts: true, traj: true, clouds: true, isobars: true, cori: true, forces: false, hud: true } });
+    vis: { global: true, parts: true, traj: true, clouds: true, isobars: true, cori: true, forces: false, hud: true } });
   const st = defaults();
   let tPlay = 0;              // angezeigte Zeit (s)
   let playing = false;
@@ -68,7 +75,7 @@
   let scrubTo = null;
 
   // ---------- Zug des Sturms ----------
-  // Der Sturm zieht immer: in 72 h gleichmässig 40° Länge nach Westen, entlang des Breitengrads.
+  // Der Sturm (anfangs eine Störung im Passat) zieht immer: in 96 h gleichmässig 40° Länge nach Westen.
   // Breite und Länge der Regler sind der Startort (Standard: vor Afrika bei den Kapverden, Ziel Karibik).
   const startBasis = () => {
     const c = onSphere(st.lat * DEG, st.lon * DEG);
@@ -79,13 +86,14 @@
     return { c, e, n };
   };
   // Zentrum zur Zeit t (Einheitsvektor) und seine geografische Breite
-  const lonShift = t => TRACK_LON * K.clamp(t / (HOURS * 3600), 0, 1);
+  const lonShift = t => TRACK_LON * K.clamp(t / T_TOTAL, 0, 1);
   function centerAt(t) {
     const lon = st.lon - lonShift(t);
     return onSphere(st.lat * DEG, lon * DEG);
   }
   const latOf = v => Math.asin(K.clamp(v.y, -1, 1));
-  const fAt = t => (st.rot ? 2 * OM * Math.sin(latOf(centerAt(t))) : 0);
+  const fAt = t => (st.rot ? 2 * OM * Math.sin(latOf(centerAt(t))) : 0);   // t = Zeit im ganzen Ablauf
+  const fSim = tau => fAt(tau + T0);                                          // für die Rechnung des Sturms
 
   // ---------- Simulation ----------
   let seed = 1;
@@ -115,6 +123,12 @@
   const cloudOm = new Float32Array(NB);
   const binSum = new Float64Array(NB);
   const binCnt = new Float64Array(NB);
+  // Windprofil des Sturms (mittlerer Tangential- und Radialwind pro Radius) für die globalen Winde
+  const profT = new Float32Array(NPB);
+  const profR = new Float32Array(NPB);
+  const pbT = new Float64Array(NPB);
+  const pbR = new Float64Array(NPB);
+  const pbC = new Float64Array(NPB);
 
   function fillTrail(i) {
     for (let k = 0; k < TRAIL; k += 1) {
@@ -145,14 +159,14 @@
     snaps[step / SNAP_EVERY] = {
       step, tSim, seed, probe,
       px: px.slice(), py: py.slice(), pu: pu.slice(), pv: pv.slice(), qx: qx.slice(), qy: qy.slice(), sp: sp.slice(),
-      trX: trX.slice(), trY: trY.slice(), trS: trS.slice(), cloudOm: cloudOm.slice(),
+      trX: trX.slice(), trY: trY.slice(), trS: trS.slice(), cloudOm: cloudOm.slice(), profT: profT.slice(), profR: profR.slice(),
       tracers: tracers.map(tr => ({ cur: tr.cur.slice(), old: tr.old ? tr.old.slice() : null, oldEnd: tr.oldEnd }))
     };
   }
   function restoreSnap(sn) {
     ({ step, tSim, seed, probe } = sn);
     px.set(sn.px); py.set(sn.py); pu.set(sn.pu); pv.set(sn.pv); qx.set(sn.qx); qy.set(sn.qy); sp.set(sn.sp);
-    trX.set(sn.trX); trY.set(sn.trY); trS.set(sn.trS); cloudOm.set(sn.cloudOm);
+    trX.set(sn.trX); trY.set(sn.trY); trS.set(sn.trS); cloudOm.set(sn.cloudOm); profT.set(sn.profT); profR.set(sn.profR);
     sn.tracers.forEach((t, i) => {
       tracers[i].cur = t.cur.slice();
       tracers[i].old = t.old ? t.old.slice() : null;
@@ -175,17 +189,22 @@
     }
     tracers.forEach((tr, i) => { tr.cur = [px[i], py[i], 0]; tr.old = null; tr.dirty = true; });
     cloudOm.fill(0);
+    profT.fill(0);
+    profR.fill(0);
     probe = 0;
     snaps = [];
     takeSnap();
   }
   function simStep() {
-    const f = fAt(tSim + DT / 2);
+    const f = fSim(tSim + DT / 2);
     const d0 = dpAt(tSim) / RHO;
     const d1 = dpAt(tSim + DT / 2) / RHO;
     const head = (step + 1) % TRAIL;
     binSum.fill(0);
     binCnt.fill(0);
+    pbT.fill(0);
+    pbR.fill(0);
+    pbC.fill(0);
     for (let i = 0; i < NP; i += 1) {
       let x = px[i];
       let y = py[i];
@@ -228,6 +247,12 @@
         binSum[b] += (x * v - y * u) / rr;
         binCnt[b] += 1;
       }
+      if (rr < R_OUT && rr > 1) {
+        const b = Math.min(NPB - 1, Math.floor((rr / R_OUT) * NPB));
+        pbT[b] += (x * v - y * u) / rr;
+        pbR[b] += (x * u + y * v) / rr;
+        pbC[b] += 1;
+      }
       // Aufsteigen im Auge und in der Augenwand: am Rand neu einströmen
       if (rr < R_EYE || (rr < R_SINK && d0 > 0 && rnd() < SINK_RATE * DT) || rr > 1.4 * R_OUT) {
         spawn(i, R_SPAWN[0], R_SPAWN[1]);
@@ -250,6 +275,14 @@
       const vt = cnt > 3 ? sum / cnt : 0;
       const rb = ((b + 0.5) / NB) * R_CLOUD;
       cloudOm[b] += (K.clamp(vt / rb, -OM_CAP, OM_CAP) - cloudOm[b]) * 0.2;
+    }
+    for (let b = 0; b < NPB; b += 1) {
+      let st2 = 0;
+      let sr = 0;
+      let cnt = 0;
+      for (let j = Math.max(0, b - 1); j <= Math.min(NPB - 1, b + 1); j += 1) { st2 += pbT[j]; sr += pbR[j]; cnt += pbC[j]; }
+      profT[b] += ((cnt > 3 ? st2 / cnt : 0) - profT[b]) * 0.25;
+      profR[b] += ((cnt > 3 ? sr / cnt : 0) - profR[b]) * 0.25;
     }
     step += 1;
     tSim += DT;
@@ -300,6 +333,294 @@
     });
     earth.add(segments(c, 0xeef6f8, 0.9));
   })();
+
+  // ---------- Globale Winde ----------
+  // Windgürtel am Boden: Passat 0–30° (von Osten), Westwinde 30–60°, polare Ostwinde; dazu die Nord-Süd-Strömung
+  // der Zirkulationszellen (zum Äquator hin bzw. in den mittleren Breiten polwärts). Die Ost-West-Winde
+  // entstehen erst durch die Corioliskraft: Ohne Erddrehung strömt die Luft nur nord–süd zum Äquator.
+  // Mit Erddrehung kommen wandernde Wellen und Wirbel dazu (aus einer Stromfunktion, also quellenfrei).
+  // Das Feld liegt auf einem 2°-Gitter; die Linien fliessen immer (auch bei Pause), das Feld ändert sich mit der Zeit.
+  const GSTEP = 2 * DEG;
+  const NLA = 91;                        // Breite −90 … 90°
+  const NLO = 181;                       // Länge −180 … 180°
+  const gU = new Float32Array(NLA * NLO);
+  const gV = new Float32Array(NLA * NLO);
+  const gPsi = new Float32Array(NLA * NLO);
+  const gSinLat = new Float32Array(NLA);
+  const gCosLat = new Float32Array(NLA);
+  const gSinLon = new Float32Array(NLO);
+  const gCosLon = new Float32Array(NLO);
+  for (let j = 0; j < NLA; j += 1) { const ph = -Math.PI / 2 + j * GSTEP; gSinLat[j] = Math.sin(ph); gCosLat[j] = Math.cos(ph); }
+  for (let i = 0; i < NLO; i += 1) { const la = -Math.PI + i * GSTEP; gSinLon[i] = Math.sin(la); gCosLon[i] = Math.cos(la); }
+  // Wirbel der mittleren Breiten (fest ausgewürfelt): Breite, Startlänge, Stärke (Vorzeichen = Drehsinn), Grösse
+  const VORTS = (() => {
+    let sd = 11;
+    const r = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    return Array.from({ length: 12 }, (_, i) => {
+      const hemi = i % 2 ? -1 : 1;
+      return { lat: hemi * (36 + 24 * r()) * DEG, lon: (r() * 360 - 180) * DEG, a: (r() < 0.6 ? 1 : -1) * (0.7 + 0.6 * r()), sig: (6 + 5 * r()) * DEG };
+    });
+  })();
+  let fieldKey = "";
+  function computeField(t) {
+    const key = `${Math.round(t / 1200)}|${st.rot}`;
+    if (key === fieldKey) return;
+    fieldKey = key;
+    const vs = VORTS.map(v => {
+      const vl = v.lon + (9 / (RE * Math.cos(v.lat))) * t;     // ziehen mit den Westwinden nach Osten
+      return { sl: Math.sin(v.lat), cl: Math.cos(v.lat), s: Math.sin(vl), c: Math.cos(vl), a: v.a, k: 2 / (v.sig * v.sig) };
+    });
+    const cw = 8 / (RE * 0.67);                  // Rossbywellen: 8 m/s nach Osten
+    const ce = -7 / RE;                          // Ostwellen im Passat: 7 m/s nach Westen
+    for (let j = 0; j < NLA; j += 1) {
+      const d = Math.abs(-90 + j * 2);
+      const sg = j < 45 ? -1 : 1;
+      const env = Math.exp(-(((d - 48) / 13) ** 2));
+      const envT = Math.exp(-(((d - 12) / 7) ** 2));
+      for (let i = 0; i < NLO; i += 1) {
+        let psi = 0;
+        if (st.rot) {
+          const lam = -Math.PI + i * GSTEP;
+          psi += env * (0.9 * Math.cos(5 * (lam - cw * t)) + 0.5 * Math.cos(3 * (lam - 0.6 * cw * t) + 1.3 * sg));
+          psi += envT * 0.18 * Math.cos(14 * (lam - ce * t) + 0.7 * sg);
+          for (const v of vs) {
+            // 2·(1 − cos Winkel) ≈ Winkel²: kein acos nötig
+            const cosd = gSinLat[j] * v.sl + gCosLat[j] * v.cl * (gCosLon[i] * v.c + gSinLon[i] * v.s);
+            psi += v.a * Math.exp(-v.k * (1 - cosd));
+          }
+        }
+        gPsi[j * NLO + i] = psi;
+      }
+    }
+    for (let j = 0; j < NLA; j += 1) {
+      const phi = -Math.PI / 2 + j * GSTEP;
+      const a = Math.abs(phi);
+      const d = a / DEG;
+      const sg = phi < 0 ? -1 : 1;
+      const pole = 1 - smooth(80, 90, d);
+      const amp = 7.5 + 3.5 * smooth(25, 38, d) - 6 * smooth(55, 68, d);
+      const U0 = st.rot ? -amp * Math.sin(6 * a) * pole : 0;
+      const V0 = (st.rot ? -sg * 1.8 * Math.sin(6 * a) : -sg * 4.5 * Math.sin(2 * a)) * pole;
+      const cphi = Math.max(Math.cos(phi), 0.05);
+      const jm = Math.max(0, j - 1);
+      const jp = Math.min(NLA - 1, j + 1);
+      for (let i = 0; i < NLO; i += 1) {
+        const im = i === 0 ? NLO - 2 : i - 1;
+        const ip = i === NLO - 1 ? 1 : i + 1;
+        const dpsiPhi = (gPsi[jp * NLO + i] - gPsi[jm * NLO + i]) / ((jp - jm) * GSTEP);
+        const dpsiLam = (gPsi[j * NLO + ip] - gPsi[j * NLO + im]) / (2 * GSTEP);
+        gU[j * NLO + i] = U0 - dpsiPhi * pole;
+        gV[j * NLO + i] = V0 + (dpsiLam / cphi) * pole;
+      }
+    }
+  }
+  function sampleField(lat, lon) {
+    const fj = (lat + Math.PI / 2) / GSTEP;
+    let fi = (lon + Math.PI) / GSTEP;
+    fi -= Math.floor(fi / (NLO - 1)) * (NLO - 1);
+    const j = Math.min(NLA - 2, Math.max(0, Math.floor(fj)));
+    const i = Math.min(NLO - 2, Math.max(0, Math.floor(fi)));
+    const a = fj - j;
+    const b = fi - i;
+    const k00 = j * NLO + i;
+    const k01 = k00 + 1;
+    const k10 = k00 + NLO;
+    const k11 = k10 + 1;
+    sU = (gU[k00] * (1 - b) + gU[k01] * b) * (1 - a) + (gU[k10] * (1 - b) + gU[k11] * b) * a;
+    sV = (gV[k00] * (1 - b) + gV[k01] * b) * (1 - a) + (gV[k10] * (1 - b) + gV[k11] * b) * a;
+  }
+  let sU = 0;
+  let sV = 0;
+
+  // Fliessende Linien: viele Pakete, jedes zieht einen Schweif aus TG Stücken. Pro Bild wird nur das neueste
+  // Stück jedes Pakets geschrieben (Speicher nach Stück-Nummer geordnet, so wird nur ein Block hochgeladen);
+  // Alter und Farbe rechnet der Grafikchip.
+  const NG = 14000;
+  const TG = 30;
+  const KVIS = 0.022;                    // Darstellung: 1 m/s → 0.022 rad pro Sekunde (die Linien fliessen sichtbar)
+  const H_GLOB = 0.0042;
+  const gLat = new Float32Array(NG);
+  const gLon = new Float32Array(NG);
+  const gLife = new Float32Array(NG);
+  const gPrev = new Float32Array(NG * 3);
+  const gSegPos = new Float32Array(NG * TG * 2 * 3);
+  const gSegBirth = new Float32Array(NG * TG * 2).fill(-1e6);
+  const gSegSpeed = new Float32Array(NG * TG * 2);
+  const gSegB = new Float32Array(NG * TG * 2);
+  let gFrame = 0;
+  let gSeed = 99;
+  const grnd = () => (gSeed = (gSeed * 16807) % 2147483647) / 2147483647;
+  const gR = 1 + H_GLOB;
+  function gRespawn(i) {
+    gLat[i] = Math.asin(grnd() * 1.96 - 0.98);
+    gLon[i] = grnd() * 2 * Math.PI - Math.PI;
+    gLife[i] = 1.5 + grnd() * 4;
+    const cl = Math.cos(gLat[i]);
+    gPrev[i * 3] = gR * cl * Math.cos(gLon[i]);
+    gPrev[i * 3 + 1] = gR * Math.sin(gLat[i]);
+    gPrev[i * 3 + 2] = -gR * cl * Math.sin(gLon[i]);
+  }
+  for (let i = 0; i < NG; i += 1) { gRespawn(i); gLife[i] = grnd() * 5; }
+  const gGeo = new THREE.BufferGeometry();
+  gGeo.setAttribute("position", new THREE.BufferAttribute(gSegPos, 3));
+  gGeo.setAttribute("aBirth", new THREE.BufferAttribute(gSegBirth, 1));
+  gGeo.setAttribute("aSpeed", new THREE.BufferAttribute(gSegSpeed, 1));
+  gGeo.setAttribute("aB", new THREE.BufferAttribute(gSegB, 1));
+  ["position", "aBirth", "aSpeed", "aB"].forEach(n => gGeo.attributes[n].setUsage(THREE.DynamicDrawUsage));
+  const gMat = new THREE.ShaderMaterial({
+    uniforms: { uFrame: { value: 0 }, uTG: { value: TG } },
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      attribute float aBirth;
+      attribute float aSpeed;
+      attribute float aB;
+      uniform float uFrame;
+      uniform float uTG;
+      varying vec3 vCol;
+      varying float vA;
+      vec3 ramp(float s) {
+        vec3 c0 = vec3(0.20, 0.40, 0.80);
+        vec3 c1 = vec3(0.28, 0.76, 0.92);
+        vec3 c2 = vec3(0.86, 0.95, 1.00);
+        vec3 c3 = vec3(1.00, 0.70, 0.36);
+        if (s < 6.0) return mix(c0, c1, s / 6.0);
+        if (s < 14.0) return mix(c1, c2, (s - 6.0) / 8.0);
+        return mix(c2, c3, clamp((s - 14.0) / 16.0, 0.0, 1.0));
+      }
+      void main() {
+        float age = uFrame - aBirth;
+        float a = clamp(1.0 - age / uTG, 0.0, 1.0);
+        // zum Rand der Kugel hin ausblenden (dort stapeln sich die Linien sonst zu einem hellen Saum)
+        float facing = dot(normalize(position), normalize(cameraPosition - position));
+        vA = a * a * aB * smoothstep(0.0, 0.35, facing);
+        vCol = ramp(aSpeed);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <logdepthbuf_pars_fragment>
+      varying vec3 vCol;
+      varying float vA;
+      void main() {
+        #include <logdepthbuf_fragment>
+        gl_FragColor = vec4(vCol * vA * 0.95, 1.0);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  });
+  const globalLines = new THREE.LineSegments(gGeo, gMat);
+  globalLines.frustumCulled = false;
+  scene.add(globalLines);
+  // ein Bild weiter fliessen lassen; nahe am Sturm zieht dessen Windprofil die Linien in den Wirbel
+  const stormC = new THREE.Vector3();
+  function advectGlobal(dtReal, t) {
+    globalLines.visible = st.vis.global;
+    if (!st.vis.global) return;
+    computeField(t);
+    const dt = Math.min(dtReal, 0.05);
+    const on = fadeIn(t);
+    stormC.copy(centerAt(t));
+    const cx = stormC.x;
+    const cy = stormC.y;
+    const cz = stormC.z;
+    const COS_LIM = Math.cos((1.1 * R_OUT * DRAW) / RE);
+    const k = gFrame % TG;
+    const base = k * NG;
+    for (let i = 0; i < NG; i += 1) {
+      let lat = gLat[i];
+      let lon = gLon[i];
+      sampleField(lat, lon);
+      let u = sU;
+      let v = sV;
+      let bright = 1;
+      const cl = Math.cos(lat);
+      const sl = Math.sin(lat);
+      const sn = Math.sin(lon);
+      const cs = Math.cos(lon);
+      const x = cl * cs;
+      const y = sl;
+      const z = -cl * sn;
+      let absorbed = false;
+      if (on > 0) {
+        const cd = x * cx + y * cy + z * cz;
+        if (cd > COS_LIM) {
+          const ang = Math.acos(Math.min(1, cd));
+          const rs = (ang * RE) / DRAW;            // Abstand in der Rechnung des Sturms (dort echte Grösse)
+          const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
+          const b0 = Math.floor(fb);
+          const fr = fb - b0;
+          const vt = profT[b0] * (1 - fr) + profT[b0 + 1] * fr;
+          const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr;
+          // der Sturm übernimmt erst, wo sein eigener Wind kräftig ist: so wächst er aus der Strömung heraus
+          const wv = smooth(3, 10, Math.sqrt(vt * vt + vr * vr)) * on;
+          const w = (1 - smooth(0.7 * R_OUT, 1.05 * R_OUT, rs)) * wv;
+          if (w > 0 && ang > 1e-6) {
+            // nach aussen zeigende Richtung (in der Tangentialebene) und Drehrichtung gegen den Uhrzeigersinn
+            const sa = Math.sin(ang);
+            const ox = (x * cd - cx) / sa;
+            const oy = (y * cd - cy) / sa;
+            const oz = (z * cd - cz) / sa;
+            const tx = y * oz - z * oy;
+            const ty = z * ox - x * oz;
+            const tz = x * oy - y * ox;
+            const vx = vr * ox + vt * tx;
+            const vy = vr * oy + vt * ty;
+            const vz = vr * oz + vt * tz;
+            // in Ost- und Nordkomponente zerlegen
+            const us = -sn * vx - cs * vz;
+            const vs = -sl * cs * vx + cl * vy + sl * sn * vz;
+            u = u * (1 - w) + us * w;
+            v = v * (1 - w) + vs * w;
+          }
+          bright = 1 - 0.85 * wv * (1 - smooth(0.3 * R_OUT, 0.85 * R_OUT, rs));   // dort zeigen die Sturm-Pakete den Wind
+          if (wv > 0.5 && rs < 0.2 * R_OUT) absorbed = true;      // im Kern: Luft steigt auf
+        }
+      }
+      lat += v * KVIS * dt;
+      lon += (u * KVIS * dt) / Math.max(cl, 0.05);
+      if (lon > Math.PI) lon -= 2 * Math.PI;
+      if (lon < -Math.PI) lon += 2 * Math.PI;
+      gLife[i] -= dt;
+      const seg = base + i;
+      const o = seg * 6;
+      if (absorbed || gLife[i] <= 0 || Math.abs(lat) > 1.45) {
+        gRespawn(i);
+        gSegPos[o] = gSegPos[o + 3] = gPrev[i * 3];
+        gSegPos[o + 1] = gSegPos[o + 4] = gPrev[i * 3 + 1];
+        gSegPos[o + 2] = gSegPos[o + 5] = gPrev[i * 3 + 2];
+        gSegB[seg * 2] = gSegB[seg * 2 + 1] = 0;
+      } else {
+        gLat[i] = lat;
+        gLon[i] = lon;
+        const c2 = Math.cos(lat);
+        const nx = gR * c2 * Math.cos(lon);
+        const ny = gR * Math.sin(lat);
+        const nz = -gR * c2 * Math.sin(lon);
+        gSegPos[o] = gPrev[i * 3];
+        gSegPos[o + 1] = gPrev[i * 3 + 1];
+        gSegPos[o + 2] = gPrev[i * 3 + 2];
+        gSegPos[o + 3] = nx;
+        gSegPos[o + 4] = ny;
+        gSegPos[o + 5] = nz;
+        gPrev[i * 3] = nx;
+        gPrev[i * 3 + 1] = ny;
+        gPrev[i * 3 + 2] = nz;
+        // weich ein- und ausblenden über die Lebenszeit
+        const life = Math.min(1, gLife[i] / 0.6);
+        gSegB[seg * 2] = gSegB[seg * 2 + 1] = bright * life;
+      }
+      gSegBirth[seg * 2] = gSegBirth[seg * 2 + 1] = gFrame;
+      gSegSpeed[seg * 2] = gSegSpeed[seg * 2 + 1] = Math.sqrt(u * u + v * v);
+    }
+    const at = gGeo.attributes;
+    at.position.addUpdateRange(base * 6, NG * 6);
+    at.aBirth.addUpdateRange(base * 2, NG * 2);
+    at.aSpeed.addUpdateRange(base * 2, NG * 2);
+    at.aB.addUpdateRange(base * 2, NG * 2);
+    at.position.needsUpdate = at.aBirth.needsUpdate = at.aSpeed.needsUpdate = at.aB.needsUpdate = true;
+    gMat.uniforms.uFrame.value = gFrame;
+    gFrame += 1;
+  }
 
   // Sturm: alles in einem Rahmen auf der Erdoberfläche (x Ost, y Nord, z oben; Einheit = Erdradius),
   // der mit dem Zentrum mitwandert. Die Krümmung der Erde wird in z nachgebildet.
@@ -547,7 +868,7 @@
     return { L, line, label, n };
   });
   function updateIsobars(t) {
-    const dp = dpAt(t) / 100;              // in hPa
+    const dp = dpAt(stormTime(t)) / 100;   // in hPa
     const pc = P_ENV - dp;
     isoRings.forEach(ring => {
       const q = dp > 0.5 ? (ring.L - pc) / dp : 0;
@@ -589,14 +910,14 @@
     const inRange = i => { const r = Math.hypot(px[i], py[i]); return r > 150e3 && r < 450e3; };
     if (probe >= 0 && r0 > 110e3 && r0 < 500e3) { /* behalten */ } else probe = -1;
     if (probe < 0) for (let i = 0; i < NT; i += 1) if (inRange(i)) { probe = i; break; }
-    forceGroup.visible = st.vis.forces && probe >= 0;
+    forceGroup.visible = st.vis.forces && probe >= 0 && fadeIn(t) > 0.8;
     if (!forceGroup.visible) return;
     const i = probe;
     const x = qx[i] + (px[i] - qx[i]) * frac;
     const y = qy[i] + (py[i] - qy[i]) * frac;
     const r = Math.hypot(x, y) + 1;
     const a = RM / r;
-    const F = (dpAt(t) / RHO) * a * Math.exp(-a) / r;
+    const F = (dpAt(stormTime(t)) / RHO) * a * Math.exp(-a) / r;
     const f = fAt(t);
     const X = x * U;
     const Y = y * U;
@@ -633,7 +954,7 @@
   const C_CAP = 0.05;
   const C_INNER = 130e3;                   // im Kern sammeln sich die Pakete: dort keine Pfeile (sonst ein Klumpen)
   function updateCori(t, frac) {
-    cori.visible = st.vis.cori;
+    cori.visible = st.vis.cori && fadeIn(t) > 0.3;
     if (!cori.visible) return;
     const f = fAt(t);
     let o = 0;
@@ -737,16 +1058,16 @@
     els.speed.value = SPEEDS.indexOf(st.speed);
     els.rot.checked = st.rot;
     els.vis.forEach(inp => { inp.checked = st.vis[inp.dataset.hurV]; });
-    els.tm.value = Math.round((tPlay / (HOURS * 3600)) * 1000);
+    els.tm.value = Math.round((tPlay / T_TOTAL) * 1000);
     els.tmO.textContent = fmtTime(tPlay);
   }
   els.play.addEventListener("click", () => {
-    if (!playing && tPlay >= HOURS * 3600) { tPlay = 0; scrubTo = 0; }
+    if (!playing && tPlay >= T_TOTAL) { tPlay = 0; scrubTo = 0; }
     setPlay(!playing);
   });
   els.tm.addEventListener("input", () => {
     setPlay(false);
-    tPlay = (Number(els.tm.value) / 1000) * HOURS * 3600;
+    tPlay = (Number(els.tm.value) / 1000) * T_TOTAL;
     scrubTo = tPlay;
     els.tmO.textContent = fmtTime(tPlay);
   });
@@ -821,8 +1142,8 @@
     const turn = Math.abs(f) < 1e-5 ? "keine Drehung" : f > 0 ? "gegen den Uhrzeigersinn" : "im Uhrzeigersinn";
     const m = '<span class="cor-dim">';
     el.innerHTML = `Zeit ${fmtTime(t)} ${m}· ${phase}</span><br>`
-      + `Kerndruck ${Math.round(P_ENV - dpAt(t) / 100)} hPa<br>`
-      + `Max. Wind ${Math.round(vmax * 3.6)} km/h<br>`
+      + `Kerndruck ${Math.round(P_ENV - dpAt(stormTime(t)) / 100)} hPa<br>`
+      + `Max. Wind ${t > T0 ? `${Math.round(vmax * 3.6)} km/h` : "–"}<br>`
       + `Breite ${Math.abs(lat).toFixed(1)}° ${lat > 0.05 ? "N" : lat < -0.05 ? "S" : ""} ${m}· f = 2Ω·sin φ = ${(f * 1e5).toFixed(2)}·10⁻⁵ /s</span><br>`
       + `Drehsinn ${turn}<br>`
       + `${m}Im Bild ${DRAW}× vergrössert</span>`;
@@ -848,8 +1169,10 @@
     // Partikel
     parts.visible = st.vis.parts;
     trails.visible = st.vis.parts;
-    const fillKey = `${step}|${frac.toFixed(4)}|${rebuilds}`;
-    if (st.vis.parts && fillKey !== lastFill) {
+    const fin = fadeIn(t);
+    parts.visible = trails.visible = st.vis.parts && fin > 0;
+    const fillKey = `${step}|${frac.toFixed(4)}|${rebuilds}|${fin.toFixed(3)}`;
+    if (parts.visible && fillKey !== lastFill) {
       lastFill = fillKey;
       const head = step % TRAIL;
       let o = 0;
@@ -859,8 +1182,9 @@
         partPos[i * 3] = x;
         partPos[i * 3 + 1] = y;
         partPos[i * 3 + 2] = lz(x, y, H_PART);
-        const edge = 1 - smooth(0.62 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y));   // weicher Rand
-        speedColor(sp[i], partCol, i * 3, edge);
+        // weicher Rand; ruhende Pakete unsichtbar, so wächst der Sturm aus der Strömung heraus
+        const edge = (1 - smooth(0.4 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y))) * fin;
+        speedColor(sp[i], partCol, i * 3, edge * smooth(1.5, 8, sp[i]));
         // Schweif: von alt nach neu, dann zum aktuellen Punkt
         let lx = x;
         let ly = y;
@@ -868,7 +1192,7 @@
           const idx = i * TRAIL + ((head - k + TRAIL) % TRAIL);
           const X = trX[idx] * U;
           const Y = trY[idx] * U;
-          const b = (1 - k / TRAIL) ** 1.6 * edge;
+          const b = (1 - k / TRAIL) ** 1.6 * edge * smooth(1.5, 8, trS[idx]);
           trailPos[o] = lx; trailPos[o + 1] = ly; trailPos[o + 2] = lz(lx, ly, H_PART);
           speedColor(trS[idx], trailCol, o, b * 0.9);
           trailPos[o + 3] = X; trailPos[o + 4] = Y; trailPos[o + 5] = lz(X, Y, H_PART);
@@ -885,30 +1209,32 @@
       partMat.uniforms.uSize.value = 3.4 * R.getPixelRatio();
     }
     // Trajektorien
-    trajGroup.visible = st.vis.traj;
-    if (st.vis.traj) {
+    const tau = stormTime(t);
+    trajGroup.visible = st.vis.traj && fin > 0;
+    if (trajGroup.visible) {
       tracers.forEach((tr, i) => {
         const L = trajLines[i];
         if (tr.dirty) { fillLine(L.cur, tr.cur, 1); tr.dirty = false; }
         if (tr.old !== L.oldRef) { L.oldRef = tr.old; if (tr.old) fillLine(L.old, tr.old, 1); else L.old.geometry.setDrawRange(0, 0); }
-        const age = tr.old ? (t - tr.oldEnd) / OLD_FADE : 1;
+        const age = tr.old ? (tau - tr.oldEnd) / OLD_FADE : 1;
         L.old.visible = Boolean(tr.old) && age < 1;
-        L.old.material.opacity = 0.95 * (1 - K.clamp(age, 0, 1));
+        L.old.material.opacity = 0.95 * (1 - K.clamp(age, 0, 1)) * fin;
+        L.cur.material.opacity = 0.95 * fin;
       });
     }
     // Wolken: Entwicklung mit dem Druckabfall, Bänder und Auge nur mit Drehung
     clouds.visible = st.vis.clouds;
     if (st.vis.clouds) {
       const f = Math.abs(fAt(t));
-      cloudMat.uniforms.uDev.value = smooth(14 * 3600, 56 * 3600, t);
-      cloudMat.uniforms.uBand.value = smooth(28 * 3600, 60 * 3600, t) * K.clamp(f / 2.5e-5, 0, 1);
+      cloudMat.uniforms.uDev.value = smooth(14 * 3600, 56 * 3600, tau);
+      cloudMat.uniforms.uBand.value = smooth(28 * 3600, 60 * 3600, tau) * K.clamp(f / 2.5e-5, 0, 1);
       cloudMat.uniforms.uDir.value = fAt(t) < 0 ? -1 : 1;
       cloudMat.uniforms.uOm.value.set(cloudOm);
       // zwei Schichten, um eine halbe Runde versetzt; jede blendet ein, dreht mit und blendet wieder aus
-      const ta = t % CLOUD_CYCLE;
-      const tb = (t + CLOUD_CYCLE / 2) % CLOUD_CYCLE;
+      const ta = tau % CLOUD_CYCLE;
+      const tb = (tau + CLOUD_CYCLE / 2) % CLOUD_CYCLE;
       cloudMat.uniforms.uTau.value.set(ta, tb);
-      cloudMat.uniforms.uCyc.value.set(Math.floor(t / CLOUD_CYCLE), Math.floor((t + CLOUD_CYCLE / 2) / CLOUD_CYCLE) + 0.5);
+      cloudMat.uniforms.uCyc.value.set(Math.floor(tau / CLOUD_CYCLE), Math.floor((tau + CLOUD_CYCLE / 2) / CLOUD_CYCLE) + 0.5);
       cloudMat.uniforms.uWA.value = 1 - Math.abs((2 * ta) / CLOUD_CYCLE - 1);
     }
     isoGroup.visible = st.vis.isobars;
@@ -919,7 +1245,7 @@
     placeCamera();
     R.render(scene, cam);
     hud(t);
-    els.tm.value = Math.round((t / (HOURS * 3600)) * 1000);
+    els.tm.value = Math.round((t / T_TOTAL) * 1000);
     els.tmO.textContent = fmtTime(t);
   }
 
@@ -931,16 +1257,17 @@
       scrubTo = tPlay;
     }
     if (scrubTo !== null) {
-      simulateTo(scrubTo);
+      simulateTo(stormTime(scrubTo));
       scrubTo = null;
     }
     if (playing) {
-      tPlay = Math.min(HOURS * 3600, tPlay + (dt * st.speed * HOURS * 3600) / PLAY_SECONDS);
-      if (tPlay >= HOURS * 3600) setPlay(false);
-      simulateTo(tPlay);
+      tPlay = Math.min(T_TOTAL, tPlay + (dt * st.speed * T_TOTAL) / PLAY_SECONDS);
+      if (tPlay >= T_TOTAL) setPlay(false);
+      simulateTo(stormTime(tPlay));
     }
+    advectGlobal(dt, tPlay);
     // weich zwischen zwei Rechenschritten
-    const frac = K.clamp((tPlay - (tSim - DT)) / DT, 0, 1);
+    const frac = K.clamp((stormTime(tPlay) - (tSim - DT)) / DT, 0, 1);
     draw(step > 0 ? frac : 1);
   }
 
