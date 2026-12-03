@@ -56,13 +56,14 @@
   const U = DRAW / RE;                  // Meter → Bildeinheiten (Erdradius = 1)
   const TRACK_LON = 40;                 // der Sturm zieht in 96 h 40° Länge nach Westen (Kapverden → Karibik)
   const CORI_EVERY = 15;                // Corioliskraft-Pfeil an jedem 15. Paket
-  const PHASES = [[0, "Globale Winde"], [24, "Störung im Passat"], [30, "Tief entsteht"], [44, "Einströmen"], [56, "Spirale wächst"], [78, "Voller *"]];
+  const PHASES = [[0, "Globale Winde"], [24, "Tief entsteht"], [32, "Einströmen"], [44, "Spirale wächst"], [72, "Voller *"]];
   const NPB = 36;                       // Radien für das Windprofil des Sturms (koppelt die globalen Winde an)
 
   const smooth = (a, b, x) => { const t = K.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-  const dpAt = tau => DP_MAX * smooth(6 * 3600, 54 * 3600, tau);       // tau = Zeit seit Beginn des Sturms
+  const dpAt = tau => DP_MAX * smooth(0, 48 * 3600, tau);              // tau = Zeit seit Beginn des Sturms
   const stormTime = t => K.clamp(t - T0, 0, HOURS * 3600);
-  const fadeIn = t => (t <= T0 ? 0 : smooth(0, 8 * 3600, t - T0));        // Sturm blendet weich ein
+  // die Luftpakete des Sturms erscheinen erst, nachdem das Tief sichtbar entstanden ist
+  const fadeIn = t => smooth(T0 + 6 * 3600, T0 + 14 * 3600, t);
 
   // ---------- Zustand (wird nicht gespeichert) ----------
   const defaults = () => ({ lat: 15, lon: -20, rot: true, speed: 1,
@@ -71,6 +72,7 @@
   let tPlay = 0;              // angezeigte Zeit (s)
   let playing = false;
   let needRebuild = true;
+  let needWarm = true;                   // globale Linien vorrechnen (beim Öffnen, nach Änderungen)
   let rebuildAt = 0;                     // Ort-Regler: erst neu rechnen, wenn man kurz innehält
   let scrubTo = null;
 
@@ -339,7 +341,8 @@
   // der Zirkulationszellen (zum Äquator hin bzw. in den mittleren Breiten polwärts). Die Ost-West-Winde
   // entstehen erst durch die Corioliskraft: Ohne Erddrehung strömt die Luft nur nord–süd zum Äquator.
   // Mit Erddrehung kommen wandernde Wellen und Wirbel dazu (aus einer Stromfunktion, also quellenfrei).
-  // Das Feld liegt auf einem 2°-Gitter; die Linien fliessen immer (auch bei Pause), das Feld ändert sich mit der Zeit.
+  // Das Feld liegt auf einem 2°-Gitter. Die Linien fliessen in Modellzeit und wie der Sturm 3× vergrössert, also
+  // gleich schnell wie die Luft, die später zum Sturm wird; bei Pause stehen sie still.
   const GSTEP = 2 * DEG;
   const NLA = 91;                        // Breite −90 … 90°
   const NLO = 181;                       // Länge −180 … 180°
@@ -436,8 +439,8 @@
   // Stück jedes Pakets geschrieben (Speicher nach Stück-Nummer geordnet, so wird nur ein Block hochgeladen);
   // Alter und Farbe rechnet der Grafikchip.
   const NG = 14000;
-  const TG = 30;
-  const KVIS = 0.022;                    // Darstellung: 1 m/s → 0.022 rad pro Sekunde (die Linien fliessen sichtbar)
+  const TG = 32;                         // Schweif aus 32 Stücken
+  const SEG_DT = 900;                    // ein Stück pro 15 min Modellzeit (Schweif also 8 h lang)
   const H_GLOB = 0.0042;
   const gLat = new Float32Array(NG);
   const gLon = new Float32Array(NG);
@@ -454,13 +457,13 @@
   function gRespawn(i) {
     gLat[i] = Math.asin(grnd() * 1.96 - 0.98);
     gLon[i] = grnd() * 2 * Math.PI - Math.PI;
-    gLife[i] = 1.5 + grnd() * 4;
+    gLife[i] = (10 + grnd() * 30) * 3600;          // Lebenszeit in Modellzeit
     const cl = Math.cos(gLat[i]);
     gPrev[i * 3] = gR * cl * Math.cos(gLon[i]);
     gPrev[i * 3 + 1] = gR * Math.sin(gLat[i]);
     gPrev[i * 3 + 2] = -gR * cl * Math.sin(gLon[i]);
   }
-  for (let i = 0; i < NG; i += 1) { gRespawn(i); gLife[i] = grnd() * 5; }
+  for (let i = 0; i < NG; i += 1) { gRespawn(i); gLife[i] = grnd() * 40 * 3600; }
   const gGeo = new THREE.BufferGeometry();
   gGeo.setAttribute("position", new THREE.BufferAttribute(gSegPos, 3));
   gGeo.setAttribute("aBirth", new THREE.BufferAttribute(gSegBirth, 1));
@@ -493,7 +496,7 @@
         float a = clamp(1.0 - age / uTG, 0.0, 1.0);
         // zum Rand der Kugel hin ausblenden (dort stapeln sich die Linien sonst zu einem hellen Saum)
         float facing = dot(normalize(position), normalize(cameraPosition - position));
-        vA = a * a * aB * smoothstep(0.0, 0.35, facing);
+        vA = pow(a, 1.3) * aB * smoothstep(0.0, 0.35, facing);
         vCol = ramp(aSpeed);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         #include <logdepthbuf_vertex>
@@ -504,26 +507,29 @@
       varying float vA;
       void main() {
         #include <logdepthbuf_fragment>
-        gl_FragColor = vec4(vCol * vA * 0.95, 1.0);
+        gl_FragColor = vec4(vCol * vA * 1.25, 1.0);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
   const globalLines = new THREE.LineSegments(gGeo, gMat);
   globalLines.frustumCulled = false;
   scene.add(globalLines);
-  // ein Bild weiter fliessen lassen; nahe am Sturm zieht dessen Windprofil die Linien in den Wirbel
+  // Ein Schritt der globalen Linien (h Sekunden Modellzeit). Im Sturmgebiet übernimmt die Strömung des Sturms:
+  // sein Windprofil (aus den Paketen) plus ein Sog nach innen, und die Linien wandern mit dem Sturm mit.
+  // Im Kern verschwinden sie (die Luft steigt auf): Der Sturm «schluckt» die Linien.
   const stormC = new THREE.Vector3();
-  function advectGlobal(dtReal, t) {
-    globalLines.visible = st.vis.global;
-    if (!st.vis.global) return;
-    computeField(t);
-    const dt = Math.min(dtReal, 0.05);
-    const on = fadeIn(t);
+  const MV = DRAW / RE;                  // Meter → Winkel im Bild (wie beim Sturm 3× vergrössert)
+  function gStep(h, t) {
+    const tau = stormTime(t);
+    const dev = t > T0 ? dpAt(tau) / DP_MAX : 0;
     stormC.copy(centerAt(t));
     const cx = stormC.x;
     const cy = stormC.y;
     const cz = stormC.z;
-    const COS_LIM = Math.cos((1.1 * R_OUT * DRAW) / RE);
+    const COS_LIM = Math.cos((1.3 * R_OUT * DRAW) / RE);
+    // Zug des Sturms (echt, nicht vergrössert): nach Westen
+    const uTr = -(TRACK_LON * DEG * RE * Math.cos(latOf(stormC))) / T_TOTAL;
+    const capture = smooth(0.03, 0.35, dev);
     const k = gFrame % TG;
     const base = k * NG;
     for (let i = 0; i < NG; i += 1) {
@@ -541,20 +547,20 @@
       const y = sl;
       const z = -cl * sn;
       let absorbed = false;
-      if (on > 0) {
+      if (capture > 0) {
         const cd = x * cx + y * cy + z * cz;
         if (cd > COS_LIM) {
           const ang = Math.acos(Math.min(1, cd));
           const rs = (ang * RE) / DRAW;            // Abstand in der Rechnung des Sturms (dort echte Grösse)
-          const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
-          const b0 = Math.floor(fb);
-          const fr = fb - b0;
-          const vt = profT[b0] * (1 - fr) + profT[b0 + 1] * fr;
-          const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr;
-          // der Sturm übernimmt erst, wo sein eigener Wind kräftig ist: so wächst er aus der Strömung heraus
-          const wv = smooth(3, 10, Math.sqrt(vt * vt + vr * vr)) * on;
-          const w = (1 - smooth(0.7 * R_OUT, 1.05 * R_OUT, rs)) * wv;
+          const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture;
           if (w > 0 && ang > 1e-6) {
+            const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
+            const b0 = Math.floor(fb);
+            const fr = fb - b0;
+            const vt = profT[b0] * (1 - fr) + profT[b0 + 1] * fr;
+            // Sog nach innen: zusätzlich zum Radialwind der Pakete, damit die Linien sichtbar hineingezogen werden
+            const sog = 7 * dev * smooth(0.08 * R_OUT, 0.35 * R_OUT, rs) * (1 - smooth(0.9 * R_OUT, 1.3 * R_OUT, rs));
+            const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr - sog;
             // nach aussen zeigende Richtung (in der Tangentialebene) und Drehrichtung gegen den Uhrzeigersinn
             const sa = Math.sin(ang);
             const ox = (x * cd - cx) / sa;
@@ -566,21 +572,21 @@
             const vx = vr * ox + vt * tx;
             const vy = vr * oy + vt * ty;
             const vz = vr * oz + vt * tz;
-            // in Ost- und Nordkomponente zerlegen
-            const us = -sn * vx - cs * vz;
+            // in Ost- und Nordkomponente zerlegen; dazu der Zug des Sturms (geteilt durch die Vergrösserung)
+            const us = -sn * vx - cs * vz + uTr / DRAW;
             const vs = -sl * cs * vx + cl * vy + sl * sn * vz;
             u = u * (1 - w) + us * w;
             v = v * (1 - w) + vs * w;
           }
-          bright = 1 - 0.85 * wv * (1 - smooth(0.3 * R_OUT, 0.85 * R_OUT, rs));   // dort zeigen die Sturm-Pakete den Wind
-          if (wv > 0.5 && rs < 0.2 * R_OUT) absorbed = true;      // im Kern: Luft steigt auf
+          bright = 1 - capture * (1 - smooth(0.18 * R_OUT, 0.45 * R_OUT, rs));
+          if (capture > 0.3 && rs < 0.2 * R_OUT) absorbed = true;   // im Kern: Luft steigt auf
         }
       }
-      lat += v * KVIS * dt;
-      lon += (u * KVIS * dt) / Math.max(cl, 0.05);
+      lat += v * MV * h;
+      lon += (u * MV * h) / Math.max(cl, 0.05);
       if (lon > Math.PI) lon -= 2 * Math.PI;
       if (lon < -Math.PI) lon += 2 * Math.PI;
-      gLife[i] -= dt;
+      gLife[i] -= h;
       const seg = base + i;
       const o = seg * 6;
       if (absorbed || gLife[i] <= 0 || Math.abs(lat) > 1.45) {
@@ -606,7 +612,7 @@
         gPrev[i * 3 + 1] = ny;
         gPrev[i * 3 + 2] = nz;
         // weich ein- und ausblenden über die Lebenszeit
-        const life = Math.min(1, gLife[i] / 0.6);
+        const life = Math.min(1, gLife[i] / (4 * 3600));
         gSegB[seg * 2] = gSegB[seg * 2 + 1] = bright * life;
       }
       gSegBirth[seg * 2] = gSegBirth[seg * 2 + 1] = gFrame;
@@ -620,6 +626,23 @@
     at.position.needsUpdate = at.aBirth.needsUpdate = at.aSpeed.needsUpdate = at.aB.needsUpdate = true;
     gMat.uniforms.uFrame.value = gFrame;
     gFrame += 1;
+  }
+  // pro Bild so viele Schritte, wie Modellzeit vergangen ist (bei Pause keine)
+  let gAcc = 0;
+  function advectGlobal(dtModel, t) {
+    globalLines.visible = st.vis.global;
+    if (!st.vis.global) return;
+    computeField(t);
+    gAcc += dtModel;
+    let n = 0;
+    while (gAcc >= SEG_DT && n < 6) { gAcc -= SEG_DT; gStep(SEG_DT, t); n += 1; }
+    if (n === 6) gAcc = 0;
+  }
+  // beim Öffnen und nach Änderungen: Schweife vorrechnen, damit sofort Linien zu sehen sind
+  function prewarmGlobal(t) {
+    computeField(t);
+    for (let k = 0; k < TG; k += 1) gStep(SEG_DT, t);
+    gAcc = 0;
   }
 
   // Sturm: alles in einem Rahmen auf der Erdoberfläche (x Ost, y Nord, z oben; Einheit = Erdradius),
@@ -738,8 +761,7 @@
 
   // Wolken: Shader mit Spiralbändern, Rauschen, dichtem Kern und Auge; dreht pro Radius mit dem Wind
   // fein unterteilte Scheibe (Ringe × Sektoren), damit sie der gekrümmten Erde folgt
-  const cloudGeo = (() => {
-    const RAD = R_CLOUD * U;
+  function discGeo(RAD, hgt) {
     const NRG = 56;
     const NSG = 160;
     const pos = [];
@@ -750,7 +772,7 @@
         const a = (k / NSG) * Math.PI * 2;
         const X = r * Math.cos(a);
         const Y = r * Math.sin(a);
-        pos.push(X, Y, lz(X, Y, H_CLOUD));
+        pos.push(X, Y, lz(X, Y, hgt));
       }
     }
     for (let j = 0; j < NRG; j += 1) {
@@ -764,7 +786,8 @@
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(idx);
     return g;
-  })();
+  }
+  const cloudGeo = discGeo(R_CLOUD * U, H_CLOUD);
   const cloudMat = new THREE.ShaderMaterial({
     uniforms: {
       uOm: { value: new Float32Array(NB) },
@@ -852,6 +875,96 @@
   const clouds = new THREE.Mesh(cloudGeo, cloudMat);
   clouds.frustumCulled = false;
   storm.add(clouds);
+
+  // Tief: entsteht bei 24 h ausdrücklich: «T» springt auf, zwei Ringe laufen nach aussen, das Druckfeld färbt die
+  // Umgebung dunkler (violett, je tiefer der Druck). Erst danach setzen sich die Luftpakete sichtbar in Bewegung.
+  const tiefLabel = txt("T", "#F0997B", 1);
+  tiefLabel.renderOrder = 10;
+  storm.add(tiefLabel);
+  // Ringe als breite, leuchtende Bänder (Dreiecksstreifen), damit sie in der Strömung auffallen
+  const pulseRings = [0, 1].map(() => {
+    const n = 160;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array((n + 1) * 2 * 3), 3));
+    const idx = [];
+    for (let j = 0; j < n; j += 1) { const a = 2 * j; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    g.setIndex(idx);
+    const line = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      color: 0xf0997b, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+    }));
+    line.frustumCulled = false;
+    storm.add(line);
+    return { line, n };
+  });
+  const shadeMat = new THREE.ShaderMaterial({
+    uniforms: { uDev: { value: 0 }, uR: { value: R_OUT * U }, uRm: { value: RM / R_OUT } },
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec2 vP;
+      uniform float uR;
+      void main() {
+        vP = position.xy / uR;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: `
+      #include <logdepthbuf_pars_fragment>
+      varying vec2 vP;
+      uniform float uDev;
+      uniform float uRm;
+      void main() {
+        #include <logdepthbuf_fragment>
+        float r = length(vP);
+        if (r > 1.0) discard;
+        float d = 1.0 - exp(-uRm / max(r, 0.002));          // Druckdefizit (Holland), 0 … 1
+        float a = pow(d, 0.42) * uDev * 0.6 * (1.0 - smoothstep(0.65, 1.0, r));
+        gl_FragColor = vec4(0.30, 0.13, 0.50, a);
+      }`,
+    transparent: true, depthWrite: false
+  });
+  const shade = new THREE.Mesh(discGeo(R_OUT * U, 0.0018), shadeMat);
+  shade.frustumCulled = false;
+  storm.add(shade);
+  const easeBack = x => { const c1 = 2.2; return 1 + (c1 + 1) * (x - 1) ** 3 + c1 * (x - 1) ** 2; };
+  function updateTief(t) {
+    const tau = t - T0;
+    const born = tau >= 0;
+    // «T»: springt auf, bleibt, blendet aus, wenn sich das Auge bildet
+    const pop = born ? easeBack(K.clamp(tau / (2.5 * 3600), 0, 1)) : 0;
+    const fade = 1 - smooth(58 * 3600, 70 * 3600, tau);
+    tiefLabel.visible = born && fade > 0;
+    if (tiefLabel.visible) {
+      const hgt = 0.13 * Math.max(0.001, pop);
+      const img = tiefLabel.material.map.image;
+      tiefLabel.scale.set((hgt * img.width) / 128, hgt, 1);
+      tiefLabel.material.opacity = fade;
+      tiefLabel.position.set(0, 0, lz(0, 0, 0.01));
+    }
+    // zwei Ringe laufen nach aussen
+    pulseRings.forEach((pr, k) => {
+      const ph = (tau - k * 1.6 * 3600) / (5 * 3600);
+      const show = born && ph > 0 && ph < 1;
+      pr.line.visible = show;
+      if (!show) return;
+      const r = (0.04 + ph * 0.95) * R_OUT * U;
+      const wdt = 0.006 * (1 - 0.5 * ph);
+      const pos = pr.line.geometry.attributes.position;
+      for (let j = 0; j <= pr.n; j += 1) {
+        const a = (j / pr.n) * Math.PI * 2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const r0 = r - wdt / 2;
+        const r1 = r + wdt / 2;
+        pos.setXYZ(2 * j, r0 * ca, r0 * sa, lz(r0 * ca, r0 * sa, 0.0045));
+        pos.setXYZ(2 * j + 1, r1 * ca, r1 * sa, lz(r1 * ca, r1 * sa, 0.0045));
+      }
+      pos.needsUpdate = true;
+      pr.line.material.opacity = 0.9 * (1 - ph) ** 1.2;
+    });
+    shade.visible = st.vis.isobars && born;
+    shadeMat.uniforms.uDev.value = born ? dpAt(tau) / DP_MAX : 0;
+  }
 
   // Isobaren: Ringe gleichen Drucks mit Beschriftung (Profil nach Holland: p = pc + Δp·exp(−Rm/r))
   const isoGroup = new THREE.Group();
@@ -1069,6 +1182,7 @@
     setPlay(false);
     tPlay = (Number(els.tm.value) / 1000) * T_TOTAL;
     scrubTo = tPlay;
+    needWarm = true;
     els.tmO.textContent = fmtTime(tPlay);
   });
   els.speed.addEventListener("input", () => { st.speed = SPEEDS[Number(els.speed.value)]; labels(); });
@@ -1239,6 +1353,7 @@
     }
     isoGroup.visible = st.vis.isobars;
     if (st.vis.isobars) updateIsobars(t);
+    updateTief(t);
     updateForces(t, frac);
     updateCori(t, frac);
     stepFlight();
@@ -1255,17 +1370,22 @@
       rebuilds += 1;
       resetSim();
       scrubTo = tPlay;
+      needWarm = true;
     }
     if (scrubTo !== null) {
       simulateTo(stormTime(scrubTo));
       scrubTo = null;
     }
+    let dtModel = 0;
     if (playing) {
+      const before = tPlay;
       tPlay = Math.min(T_TOTAL, tPlay + (dt * st.speed * T_TOTAL) / PLAY_SECONDS);
+      dtModel = tPlay - before;
       if (tPlay >= T_TOTAL) setPlay(false);
       simulateTo(stormTime(tPlay));
     }
-    advectGlobal(dt, tPlay);
+    if (needWarm) { needWarm = false; prewarmGlobal(tPlay); }
+    advectGlobal(dtModel, tPlay);
     // weich zwischen zwei Rechenschritten
     const frac = K.clamp((stormTime(tPlay) - (tSim - DT)) / DT, 0, 1);
     draw(step > 0 ? frac : 1);
