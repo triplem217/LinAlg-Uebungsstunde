@@ -59,8 +59,8 @@
   // Beim Öffnen sind nur Sternenhimmel und Flugzeugkompass an; die Anzeigen werden darum nicht gespeichert.
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
-    vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
-      omega: true, vel: true, acc: true, shud: true, sspeed: true },   // die letzten fünf: Seite «Aus dem Weltraum»
+    vis: { hud: false, earthCompass: false, compass: true, stars: true, target: false,
+      omega: true, vel: true, acc: true, shud: true, sspeed: true, scarry: true },   // ab omega: Seite «Aus dem Weltraum»
     // Weltraum-Seite: eigene Breite, Flugrichtung und Flugweite (km), Zeitraffer. Wird nicht gespeichert:
     // Beim Laden der Seite startet sie immer am Äquator, Richtung Norden, 5200 km, in Echtzeit.
     space: { dist: 5200, lat: 0, az: 0, speed: 1 },
@@ -530,6 +530,65 @@
       // Wert direkt hinter der Pfeilspitze (Mitte des Schilds um die halbe Breite weiter)
       label.position.copy(start).add(vec).addScaledVector(east, label.scale.x / 2 + 0.015).addScaledVector(start, 0.01);
     });
+  }
+  // Mitgenommenes Tempo: Das Flugzeug behält das Osttempo seines Startorts (kräftiger Pfeil), der Boden darunter
+  // dreht je nach Breite schneller oder langsamer (dünner Pfeil darüber). Der Längenunterschied ist die Drift.
+  // Gleicher Massstab wie die Pfeile der Breitenkreise.
+  function liveLabel(css, size) {
+    const c = document.createElement("canvas");
+    c.width = 512;
+    c.height = 128;
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, fog: false, transparent: true, depthWrite: false }));
+    let shown = "";
+    sp.userData.set = text => {
+      if (text === shown) return;
+      shown = text;
+      const x = c.getContext("2d");
+      x.clearRect(0, 0, c.width, c.height);
+      x.font = `600 60px ${FONT}`;
+      const w = Math.min(c.width, Math.ceil(x.measureText(text).width) + 28);
+      x.fillStyle = css;
+      x.textAlign = "center";
+      x.textBaseline = "middle";
+      x.fillText(text, w / 2, 66);
+      tex.repeat.set(w / c.width, 1);
+      tex.needsUpdate = true;
+      sp.scale.set((size * w) / 128, size, 1);
+    };
+    return sp;
+  }
+  const carryGroup = new THREE.Group();
+  sSpin.add(carryGroup);
+  const carryArrow = makeArrow(COL.amber, 0.0055, 0.016, 0.045);
+  const groundArrow = makeArrow(0xfff1d6, 0.0022, 0.009, 0.03);
+  const carryLabel = liveLabel("#EF9F27", 0.1);
+  const groundLabel = liveLabel("#FFF1D6", 0.085);
+  carryGroup.add(carryArrow, groundArrow, carryLabel, groundLabel);
+  const kmhAt = cosLat => `${Math.round(OM * RE * cosLat * 3.6).toLocaleString("de-CH")} km/h`;
+  function placeCarry(pAt, at, flying) {
+    carryGroup.visible = state.vis.scarry && flying;
+    if (!carryGroup.visible) return;
+    const east = new THREE.Vector3().crossVectors(Y, at);
+    if (east.lengthSq() < 1e-9) { carryGroup.visible = false; return; }
+    east.normalize();
+    const north = new THREE.Vector3().crossVectors(at, east);
+    const cos0 = Math.cos(state.space.lat * DEG);          // Startbreite: dieses Tempo nimmt das Flugzeug mit
+    const cosNow = Math.sqrt(Math.max(0, 1 - at.y * at.y)); // Breite unter dem Punkt
+    const vCarry = east.clone().multiplyScalar(SPEED_LEN * cos0);
+    const vGround = east.clone().multiplyScalar(SPEED_LEN * cosNow);
+    carryArrow.visible = cos0 > 1e-3;
+    groundArrow.visible = cosNow > 1e-3;
+    // etwas südlich des Punkts, damit die Pfeile nicht auf dem Corioliskraft-Pfeil liegen (der zeigt oft auch nach Osten)
+    const base = pAt.clone().addScaledVector(north, -0.04);
+    if (carryArrow.visible) carryArrow.userData.set(base, vCarry);
+    if (groundArrow.visible) groundArrow.userData.set(base.clone().addScaledVector(at, 0.004), vGround);
+    carryLabel.userData.set(kmhAt(cos0));
+    groundLabel.userData.set(kmhAt(cosNow));
+    // Werte hinter den Pfeilspitzen: mitgenommen auf Höhe des Pfeils, Boden darunter, damit sie sich nicht überdecken
+    carryLabel.position.copy(base).add(vCarry).addScaledVector(east, carryLabel.scale.x / 2 + 0.015).addScaledVector(north, 0.012);
+    groundLabel.position.copy(base).add(vGround).addScaledVector(east, groundLabel.scale.x / 2 + 0.015).addScaledVector(north, -0.05);
   }
   const sDyn = new THREE.Group();           // erdfest: Bahnen und Marken (neu bei jeder Einstellung)
   sSpin.add(sDyn);
@@ -1117,7 +1176,6 @@
   // ---------- Bedienelemente ----------
   const els = {
     hud: $("cor-hud"),
-    mm: $("cor-mm"),
     play: $("cor-play"),
     tm: $("cor-tm"),
     tmO: $("cor-tmO"),
@@ -1162,7 +1220,6 @@
     const globe = state.page === "globe";
     const space = state.page === "space";
     els.hud.hidden = !((state.page === "example" && state.vis.hud) || (state.page === "space" && state.vis.shud));
-    els.mm.hidden = globe || space || !state.vis.mm;   // nur auf der Seite «Auf der Erde»
     omegaGroup.visible = state.vis.omega;
     gStars.visible = state.vis.stars;
     globeAxis.visible = state.globe.axis;
@@ -1237,81 +1294,6 @@
       + `Erddrehung ${fmtDeg(th)} ${m}· im Bild ${nf((Math.abs(thv) * 180) / Math.PI, 1)}°</span><br>`
       + `Ablenkung ${fmtLen(dv)}${dv > 1e-9 ? " rechts" : dv < -1e-9 ? " links" : ""}`
       + (state.vis.target && tau >= 1 ? `<br><span style="color:${DIST_CSS}">Distanz zum Ziel ${fmtLen(realDistance(t))}</span>` : "");
-  }
-  function drawMM(t, th) {
-    if (els.mm.hidden) return;
-    const cv = els.mm;
-    const S = cv.width;
-    const x = cv.getContext("2d");
-    x.clearRect(0, 0, S, S);
-    x.fillStyle = "rgba(8,16,28,0.78)";
-    x.fillRect(0, 0, S, S);
-    const D = p.D;
-    const sc = (S * 0.74) / D;
-    const ox = S / 2;
-    const oy = S * 0.88;
-    const tp = (g, d) => [ox + g * Math.sin(d) * sc, oy - g * Math.cos(d) * sc];
-    // 1st POV: raumfeste Karte, nur der gerade Flug; das Ziel dreht mit der Erde weg.
-    // 3rd POV: erdfeste Karte, das Ziel steht still; gerader Flug und gebogene Spur am Boden zusammen.
-    const mix = cockpitMix();          // 1: raumfest (1st POV), 0: erdfest (3rd POV)
-    const rot = -th * mix;
-    x.lineWidth = 1.5 * dpr;
-    x.lineCap = "round";
-    x.setLineDash([4 * dpr, 3 * dpr]);
-    x.strokeStyle = "#5DCAA5";
-    x.beginPath();
-    x.moveTo(ox, oy);
-    x.lineTo(...tp(D, rot));
-    x.stroke();
-    x.strokeStyle = "#EF9F27";
-    x.beginPath();
-    x.moveTo(ox, oy);
-    x.lineTo(...tp(D * 1.08, th + rot));
-    x.stroke();
-    x.setLineDash([]);
-    const c = tp(p.vh * t, th + rot);
-    if (state.vis.target) {
-      if (tau >= 1) {
-        x.strokeStyle = DIST_CSS;
-        x.beginPath();
-        x.moveTo(c[0], c[1]);
-        x.lineTo(...tp(D, rot));
-        x.stroke();
-      }
-      x.strokeStyle = "#5DCAA5";
-      x.beginPath();
-      x.arc(...tp(D, rot), 4 * dpr, 0, 7);
-      x.stroke();
-    }
-    // gerader Flug (raumfest): vom Abschuss bis zum Flugzeug
-    x.strokeStyle = "#F0997B";
-    x.beginPath();
-    x.moveTo(ox, oy);
-    x.lineTo(c[0], c[1]);
-    x.stroke();
-    // gebogene Spur am Boden (erdfest), nur im 3rd POV; sie dreht beim Wechsel mit der Karte
-    if (mix < 0.99) {
-      x.save();
-      x.globalAlpha = 1 - mix;
-      x.setLineDash([3 * dpr, 3 * dpr]);
-      x.lineWidth = 2 * dpr;
-      x.beginPath();
-      for (let i = 0; i <= 80; i += 1) {
-        const ti = (t * i) / 80;
-        const q = tp(p.vh * ti, theta(ti, p.k) + rot);
-        if (i) x.lineTo(q[0], q[1]); else x.moveTo(q[0], q[1]);
-      }
-      x.stroke();
-      x.restore();
-    }
-    x.fillStyle = "#F0997B";
-    x.beginPath();
-    x.arc(c[0], c[1], 3.5 * dpr, 0, 7);
-    x.fill();
-    x.fillStyle = "#D3D1C7";
-    x.beginPath();
-    x.arc(ox, oy, 2.5 * dpr, 0, 7);
-    x.fill();
   }
 
   const tmpV = new THREE.Vector3();
@@ -1442,7 +1424,6 @@
     stars.position.copy(cam.position);
     R.render(scene, cam);
     hud(t, th);
-    drawMM(t, th);
     els.tmO.textContent = `${nf(t, t < 10 ? 2 : 0)} s`;
   }
 
@@ -1524,6 +1505,7 @@
     headLight.position.copy(sCam.position);
     sStars.position.copy(sCam.position);
     placeSpeeds();
+    placeCarry(pAt, at, flying);
     R.render(sScene, sCam);
     spaceHud(t, at);
     els.tmO.textContent = fmtTime(t);
@@ -1543,7 +1525,6 @@
     gCam.updateProjectionMatrix();
     sCam.aspect = w / h;
     sCam.updateProjectionMatrix();
-    els.mm.width = els.mm.height = Math.round(112 * dpr);
     return true;
   }
   let sized = false;

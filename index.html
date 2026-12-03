@@ -1532,7 +1532,6 @@
       white-space: nowrap;
     }
     #linlab-app .cor-tip[hidden] { display: none; }
-    #linlab-app .cor-mm { position: absolute; right: 10px; bottom: 10px; width: 112px; height: 112px; border-radius: 10px; pointer-events: none; }
     #linlab-app .cor-page { display: grid; gap: 12px; align-content: start; }
     #linlab-app .cor-side .cor-rate div { min-height: 18px; }
     #linlab-app .app-head .cor-pages { margin-left: 8px; }
@@ -1912,7 +1911,6 @@
         <section class="lk-visual cor-visual" aria-label="Ein Flugzeug fliegt raumfest geradeaus, während sich die Erde mit ihrem Kompass darunter wegdreht">
           <div class="cor-wrap" id="cor-wrap">
             <div class="cor-hud" id="cor-hud"></div>
-            <canvas class="cor-mm" id="cor-mm" aria-hidden="true"></canvas>
           </div>
         </section>
 
@@ -1971,7 +1969,6 @@
               <label class="checkbox-line" for="cor-t-earthCompass">Erdkompass<input id="cor-t-earthCompass" data-cor-t="earthCompass" type="checkbox"></label>
               <label class="checkbox-line" for="cor-t-compass">Flugzeugkompass<input id="cor-t-compass" data-cor-t="compass" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-t-stars">Sternenhimmel<input id="cor-t-stars" data-cor-t="stars" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-t-mm">Mini-Karte<input id="cor-t-mm" data-cor-t="mm" type="checkbox"></label>
               <label class="checkbox-line" for="cor-t-target">Ziel und Distanz<input id="cor-t-target" data-cor-t="target" type="checkbox"></label>
             </div>
           </section>
@@ -1984,6 +1981,7 @@
               <label class="checkbox-line" for="cor-s-vel">Geschwindigkeit v<input id="cor-s-vel" data-cor-t="vel" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-s-acc">Corioliskraft F<input id="cor-s-acc" data-cor-t="acc" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-s-speed">Tempo der Breitenkreise<input id="cor-s-speed" data-cor-t="sspeed" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-carry">Mitgenommenes Tempo<input id="cor-s-carry" data-cor-t="scarry" type="checkbox" checked></label>
             </div>
           </section>
           </div>
@@ -2044,7 +2042,7 @@
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./fourier.js?v=2026-11-26-9"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
-  <script src="./coriolis.js?v=2026-12-03-9"></script>
+  <script src="./coriolis.js?v=2026-12-03-12"></script>
   <script>
   (() => {
     "use strict";
