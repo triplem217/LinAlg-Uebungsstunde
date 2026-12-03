@@ -60,7 +60,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, target: false,
-      omega: true, vel: true, acc: true, shud: true, sspeed: true, scarry: true },   // ab omega: Seite «Weltraum: Flug»
+      omega: true, vel: true, acc: true, shud: true, sspeed: true, scarry: true, sground: true },   // ab omega: Seite «Weltraum: Flug»
     // Weltraum-Seite: eigene Breite, Flugrichtung und Flugweite (km), Zeitraffer. Wird nicht gespeichert:
     // Beim Laden der Seite startet sie immer am Äquator, Richtung Norden, 5200 km, in Echtzeit.
     space: { dist: 5200, lat: 0, az: 0, speed: 1 },
@@ -535,8 +535,8 @@
     });
   }
   // Mitgenommenes Tempo: Das Flugzeug behält das Osttempo seines Startorts (kräftiger Pfeil), der Boden darunter
-  // dreht je nach Breite schneller oder langsamer (dünner Pfeil darüber). Der Längenunterschied ist die Drift.
-  // Gleicher Massstab wie die Pfeile der Breitenkreise.
+  // dreht je nach Breite schneller oder langsamer (lokales Tempo, dünner Pfeil darüber). Der Längenunterschied ist
+  // die Drift. Gleicher Massstab wie die Pfeile der Breitenkreise; beide Pfeile einzeln schaltbar.
   function liveLabel(css, size) {
     const c = document.createElement("canvas");
     c.width = 512;
@@ -571,7 +571,7 @@
   carryGroup.add(carryArrow, groundArrow, carryLabel, groundLabel);
   const kmhAt = cosLat => `${Math.round(OM * RE * cosLat * 3.6).toLocaleString("de-CH")} km/h`;
   function placeCarry(pAt, at, flying) {
-    carryGroup.visible = state.vis.scarry && flying;
+    carryGroup.visible = (state.vis.scarry || state.vis.sground) && flying;
     if (!carryGroup.visible) return;
     const east = new THREE.Vector3().crossVectors(Y, at);
     if (east.lengthSq() < 1e-9) { carryGroup.visible = false; return; }
@@ -581,8 +581,10 @@
     const cosNow = Math.sqrt(Math.max(0, 1 - at.y * at.y)); // Breite unter dem Punkt
     const vCarry = east.clone().multiplyScalar(SPEED_LEN * cos0);
     const vGround = east.clone().multiplyScalar(SPEED_LEN * cosNow);
-    carryArrow.visible = cos0 > 1e-3;
-    groundArrow.visible = cosNow > 1e-3;
+    carryArrow.visible = state.vis.scarry && cos0 > 1e-3;
+    groundArrow.visible = state.vis.sground && cosNow > 1e-3;
+    carryLabel.visible = state.vis.scarry;
+    groundLabel.visible = state.vis.sground;
     // direkt am Punkt; liegen sie auf dem Corioliskraft-Pfeil (der zeigt oft auch nach Osten), wird das in Kauf genommen
     const base = pAt;
     if (carryArrow.visible) carryArrow.userData.set(base, vCarry);
