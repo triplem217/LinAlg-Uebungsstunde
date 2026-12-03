@@ -52,7 +52,7 @@
   const U = DRAW / RE;                  // Meter → Bildeinheiten (Erdradius = 1)
   const TRACK_LON = 40;                 // Zugbahn: 40° Länge nach Westen (Kapverden → Karibik)
   const CORI_EVERY = 15;                // Corioliskraft-Pfeil an jedem 15. Paket
-  const PHASES = [[0, "Ruhige Luft"], [6, "Tief entsteht"], [20, "Einströmen"], [32, "Spirale wächst"], [54, "Voller Hurrikan"]];
+  const PHASES = [[0, "Ruhige Luft"], [6, "Tief entsteht"], [20, "Einströmen"], [32, "Spirale wächst"], [54, "Voller *"]];
 
   const smooth = (a, b, x) => { const t = K.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
   const dpAt = t => DP_MAX * smooth(6 * 3600, 54 * 3600, t);
@@ -719,7 +719,11 @@
     els.play.setAttribute("aria-label", v ? "Pause" : "Abspielen");
     els.play.title = v ? "Pause" : "Abspielen";
   }
+  // Name je nach Halbkugel: Nordhalbkugel Hurrikan, Südhalbkugel Zyklon (auch auf dem Seitenknopf)
+  const stormName = () => (st.lat < 0 ? "Zyklon" : "Hurrikan");
+  const pageBtn = root.querySelector('[data-cor-page="hurricane"]');
   function labels() {
+    pageBtn.textContent = `Weltraum: ${stormName()}`;
     els.latO.textContent = `${Math.abs(st.lat)}°${st.lat > 0 ? " N" : st.lat < 0 ? " S" : ""}`;
     els.lonO.textContent = `${Math.abs(st.lon)}°${st.lon > 0 ? " O" : st.lon < 0 ? " W" : ""}`;
     els.lat.value = st.lat;
@@ -806,7 +810,7 @@
   function hud(t) {
     if (!st.vis.hud) return;
     const el = C.kit.hud();
-    const phase = PHASES.reduce((p, q) => (t / 3600 >= q[0] ? q[1] : p), PHASES[0][1]);
+    const phase = PHASES.reduce((p, q) => (t / 3600 >= q[0] ? q[1] : p), PHASES[0][1]).replace("*", stormName());
     let vmax = 0;
     for (let i = 0; i < NP; i += 1) if (sp[i] > vmax) vmax = sp[i];
     const c = centerAt(t);
