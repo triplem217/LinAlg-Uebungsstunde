@@ -38,7 +38,7 @@
   const R_EYE = 25e3;
   const R_SINK = 70e3;                  // Augenwand: hier steigt Luft auf
   const SINK_RATE = 1 / (2 * 3600);
-  const NP = 2200;                      // Luftpakete
+  const NP = 3200;                      // Luftpakete
   const NT = 40;                        // davon mit ganzer Bahn (Trajektorien)
   const TRAIL = 30;                     // Schweif: so viele Rechenschritte (1.5 h)
   const OLD_FADE = 10 * 3600;           // abgeschlossene Bahnen blenden in 10 h aus
@@ -48,6 +48,10 @@
   const CLOUD_CYCLE = 3 * 3600;         // Wolkenmuster: jede Schicht dreht 3 h mit dem Wind, dann Überblendung
   const OM_CAP = 4e-4;                  // höchstens so schnell drehen die Wolken (rad/s), sonst wickeln sie sich zu Ringen
   const R_CLOUD = 700e3;
+  const DRAW = 3;                       // im Bild 3× vergrössert (gerechnet wird in echter Grösse)
+  const U = DRAW / RE;                  // Meter → Bildeinheiten (Erdradius = 1)
+  const TRACK_LON = 40;                 // Zugbahn: 40° Länge nach Westen (Kapverden → Karibik)
+  const CORI_EVERY = 15;                // Corioliskraft-Pfeil an jedem 15. Paket
   const PHASES = [[0, "Ruhige Luft"], [6, "Tief entsteht"], [20, "Einströmen"], [32, "Spirale wächst"], [54, "Voller Hurrikan"]];
 
   const smooth = (a, b, x) => { const t = K.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
@@ -55,7 +59,7 @@
 
   // ---------- Zustand (wird nicht gespeichert) ----------
   const defaults = () => ({ lat: 15, lon: -45, track: false, rot: true, speed: 1,
-    vis: { parts: true, traj: true, clouds: true, isobars: true, forces: false, hud: true } });
+    vis: { parts: true, traj: true, clouds: true, isobars: true, cori: true, forces: false, hud: true } });
   const st = defaults();
   let tPlay = 0;              // angezeigte Zeit (s)
   let playing = false;
@@ -64,22 +68,8 @@
   let scrubTo = null;
 
   // ---------- Zugbahn ----------
-  // Ohne Zugbahn bleibt das Zentrum fest. Mit Zugbahn: zuerst nach Westen (etwas polwärts), dann biegt es polwärts
-  // und nach Osten ab. Verschiebung (x Ost, y Nord, in m) stündlich vorgerechnet; Südhalbkugel gespiegelt.
-  const trackXY = [];
-  (() => {
-    let x = 0;
-    let y = 0;
-    trackXY.push([0, 0]);
-    for (let h = 0; h < HOURS; h += 1) {
-      const turn = smooth(24, 70, h + 0.5);
-      const head = (170 - 110 * turn) * DEG;      // 170° (fast West) → 60° (Nordost)
-      const v = 5.5 + 3 * turn;
-      x += v * Math.cos(head) * 3600;
-      y += v * Math.sin(head) * 3600;
-      trackXY.push([x, y]);
-    }
-  })();
+  // Ohne Zugbahn bleibt das Zentrum fest. Mit Zugbahn zieht es in 72 h gleichmässig 40° Länge nach Westen,
+  // entlang des Breitengrads (beim Einschalten: Start vor Afrika bei den Kapverden, Ziel Karibik).
   const startBasis = () => {
     const c = onSphere(st.lat * DEG, st.lon * DEG);
     let e = new THREE.Vector3(0, 1, 0).cross(c);
@@ -90,15 +80,9 @@
   };
   // Zentrum zur Zeit t (Einheitsvektor) und seine geografische Breite
   function centerAt(t) {
-    const b = startBasis();
-    if (!st.track) return b.c;
-    const h = K.clamp(t / 3600, 0, HOURS);
-    const i = Math.min(HOURS - 1, Math.floor(h));
-    const f = h - i;
-    const sgn = st.lat < 0 ? -1 : 1;
-    const x = trackXY[i][0] + (trackXY[i + 1][0] - trackXY[i][0]) * f;
-    const y = (trackXY[i][1] + (trackXY[i + 1][1] - trackXY[i][1]) * f) * sgn;
-    return b.c.clone().addScaledVector(b.e, x / RE).addScaledVector(b.n, y / RE).normalize();
+    if (!st.track) return startBasis().c;
+    const lon = st.lon - TRACK_LON * K.clamp(t / (HOURS * 3600), 0, 1);
+    return onSphere(st.lat * DEG, lon * DEG);
   }
   const latOf = v => Math.asin(K.clamp(v.y, -1, 1));
   const fAt = t => (st.rot ? 2 * OM * Math.sin(latOf(centerAt(t))) : 0);
@@ -327,7 +311,9 @@
   const H_PART = 0.0034;
   const H_TRAJ = 0.0037;
   const H_FORCE = 0.0042;
-  const lz = (X, Y, h) => h - 0.5 * (X * X + Y * Y);
+  const H_CORI = 0.0046;
+  // Höhe im Rahmen so, dass der Punkt genau h über der Kugel liegt (bei 3× Grösse reicht die Näherung nicht mehr)
+  const lz = (X, Y, h) => Math.sqrt(Math.max(0, (1 + h) * (1 + h) - X * X - Y * Y)) - 1;
 
   // Farbe nach Tempo: ruhig dunkelblau, dann türkis, weiss, schnell orange
   const RAMP = [[0, [0.10, 0.22, 0.48]], [8, [0.12, 0.56, 0.78]], [20, [0.37, 0.85, 0.83]], [35, [0.95, 0.97, 1.0]], [55, [1.0, 0.66, 0.3]]];
@@ -417,8 +403,8 @@
     const col = line.geometry.attributes.color;
     const n = Math.min(MAXPTS, pts.length / 3);
     for (let k = 0; k < n; k += 1) {
-      const X = pts[k * 3] / RE;
-      const Y = pts[k * 3 + 1] / RE;
+      const X = pts[k * 3] * U;
+      const Y = pts[k * 3 + 1] * U;
       pos.array[k * 3] = X;
       pos.array[k * 3 + 1] = Y;
       pos.array[k * 3 + 2] = lz(X, Y, H_TRAJ);
@@ -430,15 +416,32 @@
   }
 
   // Wolken: Shader mit Spiralbändern, Rauschen, dichtem Kern und Auge; dreht pro Radius mit dem Wind
+  // fein unterteilte Scheibe (Ringe × Sektoren), damit sie der gekrümmten Erde folgt
   const cloudGeo = (() => {
-    const RAD = R_CLOUD / RE;
-    const g = new THREE.CircleGeometry(RAD, 160, 0, Math.PI * 2);
-    const pos = g.attributes.position;
-    for (let i = 0; i < pos.count; i += 1) {
-      const X = pos.getX(i);
-      const Y = pos.getY(i);
-      pos.setZ(i, lz(X, Y, H_CLOUD));
+    const RAD = R_CLOUD * U;
+    const NRG = 56;
+    const NSG = 160;
+    const pos = [];
+    const idx = [];
+    for (let j = 0; j <= NRG; j += 1) {
+      const r = (RAD * j) / NRG;
+      for (let k = 0; k <= NSG; k += 1) {
+        const a = (k / NSG) * Math.PI * 2;
+        const X = r * Math.cos(a);
+        const Y = r * Math.sin(a);
+        pos.push(X, Y, lz(X, Y, H_CLOUD));
+      }
     }
+    for (let j = 0; j < NRG; j += 1) {
+      for (let k = 0; k < NSG; k += 1) {
+        const a = j * (NSG + 1) + k;
+        const b = a + NSG + 1;
+        idx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
     return g;
   })();
   const cloudMat = new THREE.ShaderMaterial({
@@ -450,7 +453,7 @@
       uDev: { value: 0 },
       uBand: { value: 0 },
       uDir: { value: 1 },
-      uR: { value: R_CLOUD / RE }
+      uR: { value: R_CLOUD * U }
     },
     vertexShader: `
       #include <common>
@@ -551,7 +554,7 @@
       const ok = q > 0.02 && q < 0.995;
       ring.line.visible = ring.label.visible = ok;
       if (!ok) return;
-      const r = RM / -Math.log(q) / RE;
+      const r = (RM / -Math.log(q)) * U;
       const pos = ring.line.geometry.attributes.position;
       for (let k = 0; k <= ring.n; k += 1) {
         const a = (k / ring.n) * Math.PI * 2;
@@ -562,8 +565,8 @@
       pos.needsUpdate = true;
       // Beschriftung rechts oben auf dem Ring; Grösse wächst etwas mit dem Ring
       const a = 0.6;
-      ring.label.position.set(r * Math.cos(a), r * Math.sin(a), lz(r * Math.cos(a), r * Math.sin(a), H_ISO + 0.0015));
-      const hgt = K.clamp(r * 0.22, 0.006, 0.015);
+      ring.label.position.set(r * Math.cos(a), r * Math.sin(a), lz(r * Math.cos(a), r * Math.sin(a), H_ISO + 0.003));
+      const hgt = K.clamp(r * 0.16, 0.014, 0.034);
       const img = ring.label.material.map.image;
       ring.label.scale.set((hgt * img.width) / 128, hgt, 1);
     });
@@ -572,13 +575,13 @@
   // Kräfte an einem Luftpaket: Geschwindigkeit, Druckkraft, Corioliskraft
   const forceGroup = new THREE.Group();
   storm.add(forceGroup);
-  const fV = makeArrow(0xf0997b, 0.0005, 0.0018, 0.005);
-  const fP = makeArrow(0x9ad1ff, 0.0005, 0.0018, 0.005);
-  const fC = makeArrow(0xc3a6ff, 0.0005, 0.0018, 0.005);
-  const lV = txt("v", "#F0997B", 0.008);
-  const lP = txt("Druck", "#9AD1FF", 0.008);
-  const lC = txt("F", "#C3A6FF", 0.008);
-  const marker = new THREE.Mesh(new THREE.RingGeometry(0.0016, 0.0024, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
+  const fV = makeArrow(0xf0997b, 0.0013, 0.0045, 0.013);
+  const fP = makeArrow(0x9ad1ff, 0.0013, 0.0045, 0.013);
+  const fC = makeArrow(0xc3a6ff, 0.0013, 0.0045, 0.013);
+  const lV = txt("v", "#F0997B", 0.02);
+  const lP = txt("Druck", "#9AD1FF", 0.02);
+  const lC = txt("F", "#C3A6FF", 0.02);
+  const marker = new THREE.Mesh(new THREE.RingGeometry(0.004, 0.006, 32), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false }));
   forceGroup.add(fV, fP, fC, lV, lP, lC, marker);
   function updateForces(t, frac) {
     // ein markiertes Paket zwischen 150 und 450 km wählen; behalten, solange es dort bleibt (etwas Spielraum)
@@ -595,23 +598,72 @@
     const a = RM / r;
     const F = (dpAt(t) / RHO) * a * Math.exp(-a) / r;
     const f = fAt(t);
-    const X = x / RE;
-    const Y = y / RE;
+    const X = x * U;
+    const Y = y * U;
     const o = new THREE.Vector3(X, Y, lz(X, Y, H_FORCE));
-    const SCALE_A = 0.018 / 1e-3;          // 1 mm/s² → 0.018 Erdradien (gut sichtbar)
-    const SCALE_V = 0.02 / 40;             // 40 m/s → 0.02
-    const cap = vec => { const L = vec.length(); if (L > 0.045) vec.multiplyScalar(0.045 / L); return vec; };
+    const SCALE_A = 0.045 / 1e-3;          // 1 mm/s² → 0.045 Erdradien (gut sichtbar)
+    const SCALE_V = 0.05 / 40;             // 40 m/s → 0.05
+    const cap = vec => { const L = vec.length(); if (L > 0.11) vec.multiplyScalar(0.11 / L); return vec; };
     const vV = cap(new THREE.Vector3(pu[i], pv[i], 0).multiplyScalar(SCALE_V));
     const vP = cap(new THREE.Vector3((-F * x) / r, (-F * y) / r, 0).multiplyScalar(SCALE_A));
     const vC = cap(new THREE.Vector3(f * pv[i], -f * pu[i], 0).multiplyScalar(SCALE_A));
     [[fV, lV, vV], [fP, lP, vP], [fC, lC, vC]].forEach(([arr, lab, vec]) => {
-      const show = vec.length() > 0.0015;
+      const show = vec.length() > 0.004;
       arr.visible = lab.visible = show;
       if (!show) return;
       arr.userData.set(o, vec);
-      lab.position.copy(o).add(vec).addScaledVector(vec.clone().normalize(), 0.004);
+      lab.position.copy(o).add(vec).addScaledVector(vec.clone().normalize(), 0.012);
     });
     marker.position.copy(o);
+  }
+
+  // Corioliskraft an jedem 15. Paket: flache violette Pfeile auf der Oberfläche, alle in einem Zeichenaufruf.
+  // Länge ∝ |F| = |f|·|v| (pro Masse), Richtung senkrecht zur Bewegung (Nordhalbkugel rechts, Süden links).
+  const coriIdx = [];
+  for (let i = 7; i < NP; i += CORI_EVERY) coriIdx.push(i);
+  const coriPos = new Float32Array(coriIdx.length * 9 * 3);
+  const coriGeo = new THREE.BufferGeometry();
+  coriGeo.setAttribute("position", new THREE.BufferAttribute(coriPos, 3));
+  const cori = new THREE.Mesh(coriGeo, new THREE.MeshBasicMaterial({
+    color: 0xc3a6ff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false
+  }));
+  cori.frustumCulled = false;
+  storm.add(cori);
+  const C_SCALE = 0.03 / 1e-3;            // 1 mm/s² → 0.03 Erdradien
+  const C_CAP = 0.05;
+  const C_INNER = 130e3;                   // im Kern sammeln sich die Pakete: dort keine Pfeile (sonst ein Klumpen)
+  function updateCori(t, frac) {
+    cori.visible = st.vis.cori;
+    if (!cori.visible) return;
+    const f = fAt(t);
+    let o = 0;
+    const put = (x, y) => { coriPos[o] = x; coriPos[o + 1] = y; coriPos[o + 2] = lz(x, y, H_CORI); o += 3; };
+    coriIdx.forEach(i => {
+      const x = (qx[i] + (px[i] - qx[i]) * frac) * U;
+      const y = (qy[i] + (py[i] - qy[i]) * frac) * U;
+      const ax = f * pv[i];
+      const ay = -f * pu[i];
+      const a = Math.hypot(ax, ay);
+      const L = Math.min(C_CAP, a * C_SCALE);
+      const r = Math.hypot(x, y);
+      if (L < 0.006 || r > 0.85 * R_OUT * U || r < C_INNER * U) {
+        for (let k = 0; k < 9; k += 1) put(x, y);      // unsichtbar (alle Ecken am selben Ort)
+        return;
+      }
+      const dx = ax / a;
+      const dy = ay / a;
+      const nx = -dy;
+      const ny = dx;
+      const w = 0.0011;                                 // halbe Schaftbreite
+      const hw = 0.0042;                                // halbe Spitzenbreite
+      const hl = Math.min(0.45 * L, 0.014);             // Spitzenlänge
+      const ex = x + dx * (L - hl);
+      const ey = y + dy * (L - hl);
+      put(x + nx * w, y + ny * w); put(x - nx * w, y - ny * w); put(ex - nx * w, ey - ny * w);
+      put(x + nx * w, y + ny * w); put(ex - nx * w, ey - ny * w); put(ex + nx * w, ey + ny * w);
+      put(ex + nx * hw, ey + ny * hw); put(ex - nx * hw, ey - ny * hw); put(x + dx * L, y + dy * L);
+    });
+    coriGeo.attributes.position.needsUpdate = true;
   }
 
   // Zugbahn als Linie auf der Erde
@@ -625,7 +677,7 @@
     const pos = trackLine.geometry.attributes.position;
     const n = Math.max(2, Math.floor((t / 3600) * 4) + 1);
     for (let k = 0; k < n; k += 1) {
-      const c = centerAt(Math.min(t, (k / 4) * 3600)).multiplyScalar(1.0025);
+      const c = centerAt(Math.min(t, (k / 4) * 3600)).multiplyScalar(1.005);
       pos.setXYZ(k, c.x, c.y, c.z);
     }
     pos.needsUpdate = true;
@@ -635,11 +687,13 @@
   // ---------- Kamera (frei: ziehen dreht, Rad zoomt) ----------
   let yawOff = 0;
   let pitchOff = 0;
-  const DIST0 = 1.55;
+  const DIST0 = 2.6;
   let dist = DIST0;
   let dist0 = dist;
+  // Bezugspunkt der Kamera: das Zentrum, mit Zugbahn die Mitte der Bahn (so ist der ganze Weg im Bild)
+  const camRef = () => (st.track ? onSphere(st.lat * DEG, (st.lon - TRACK_LON / 2) * DEG) : startBasis().c);
   function placeCamera() {
-    const c = startBasis().c;
+    const c = camRef();
     const lat = Math.asin(K.clamp(c.y, -1, 1)) + pitchOff;
     const lon = Math.atan2(-c.z, c.x) + yawOff;
     const la = K.clamp(lat, -1.5, 1.5);
@@ -697,7 +751,16 @@
     rebuildAt = performance.now() + 160;
     labels();
   }));
-  els.track.addEventListener("change", () => { st.track = els.track.checked; needRebuild = true; });
+  // Zugbahn einschalten: Start vor Afrika (Kapverden), die Kamera schaut auf die Mitte der Bahn
+  els.track.addEventListener("change", () => {
+    st.track = els.track.checked;
+    if (st.track) { st.lat = 15; st.lon = -20; }
+    yawOff = 0;
+    pitchOff = 0;
+    dist = st.track ? 3.1 : DIST0;          // mit Zugbahn etwas weiter weg, damit Start und Ziel im Bild sind
+    needRebuild = true;
+    labels();
+  });
   els.rot.addEventListener("change", () => { st.rot = els.rot.checked; needRebuild = true; });
   els.vis.forEach(inp => inp.addEventListener("change", () => {
     st.vis[inp.dataset.hurV] = inp.checked;
@@ -727,13 +790,14 @@
     if (disc < 0) return;
     const hit = o.clone().addScaledVector(d, -b - Math.sqrt(disc)).normalize();
     // Kamera bleibt, wo sie ist: Offsets so anpassen, dass sich der Blick nicht ändert
-    const old = startBasis().c;
+    const old = camRef();
     const oLat = Math.asin(K.clamp(old.y, -1, 1));
     const oLon = Math.atan2(-old.z, old.x);
     st.lat = Math.round(K.clamp(Math.asin(K.clamp(hit.y, -1, 1)) / DEG, -60, 60));
     st.lon = Math.round(Math.atan2(-hit.z, hit.x) / DEG);
-    pitchOff += oLat - st.lat * DEG;
-    yawOff += oLon - st.lon * DEG;
+    const nw = camRef();
+    pitchOff += oLat - Math.asin(K.clamp(nw.y, -1, 1));
+    yawOff += oLon - Math.atan2(-nw.z, nw.x);
     needRebuild = true;
     labels();
   });
@@ -754,7 +818,8 @@
       + `Kerndruck ${Math.round(P_ENV - dpAt(t) / 100)} hPa<br>`
       + `Max. Wind ${Math.round(vmax * 3.6)} km/h<br>`
       + `Breite ${Math.abs(lat).toFixed(1)}° ${lat > 0.05 ? "N" : lat < -0.05 ? "S" : ""} ${m}· f = 2Ω·sin φ = ${(f * 1e5).toFixed(2)}·10⁻⁵ /s</span><br>`
-      + `Drehsinn ${turn}`;
+      + `Drehsinn ${turn}<br>`
+      + `${m}Im Bild ${DRAW}× vergrössert</span>`;
   }
 
   // ---------- Zeichnen ----------
@@ -783,20 +848,20 @@
       const head = step % TRAIL;
       let o = 0;
       for (let i = 0; i < NP; i += 1) {
-        const x = (qx[i] + (px[i] - qx[i]) * frac) / RE;
-        const y = (qy[i] + (py[i] - qy[i]) * frac) / RE;
+        const x = (qx[i] + (px[i] - qx[i]) * frac) * U;
+        const y = (qy[i] + (py[i] - qy[i]) * frac) * U;
         partPos[i * 3] = x;
         partPos[i * 3 + 1] = y;
         partPos[i * 3 + 2] = lz(x, y, H_PART);
-        const edge = 1 - smooth(0.62 * R_OUT / RE, R_OUT / RE, Math.sqrt(x * x + y * y));   // weicher Rand
+        const edge = 1 - smooth(0.62 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y));   // weicher Rand
         speedColor(sp[i], partCol, i * 3, edge);
         // Schweif: von alt nach neu, dann zum aktuellen Punkt
         let lx = x;
         let ly = y;
         for (let k = 0; k < TRAIL; k += 1) {
           const idx = i * TRAIL + ((head - k + TRAIL) % TRAIL);
-          const X = trX[idx] / RE;
-          const Y = trY[idx] / RE;
+          const X = trX[idx] * U;
+          const Y = trY[idx] * U;
           const b = (1 - k / TRAIL) ** 1.6 * edge;
           trailPos[o] = lx; trailPos[o + 1] = ly; trailPos[o + 2] = lz(lx, ly, H_PART);
           speedColor(trS[idx], trailCol, o, b * 0.9);
@@ -811,7 +876,7 @@
       partGeo.attributes.color.needsUpdate = true;
       trailGeo.attributes.position.needsUpdate = true;
       trailGeo.attributes.color.needsUpdate = true;
-      partMat.uniforms.uSize.value = 3.2 * R.getPixelRatio();
+      partMat.uniforms.uSize.value = 3.4 * R.getPixelRatio();
     }
     // Trajektorien
     trajGroup.visible = st.vis.traj;
@@ -843,6 +908,7 @@
     isoGroup.visible = st.vis.isobars;
     if (st.vis.isobars) updateIsobars(t);
     updateForces(t, frac);
+    updateCori(t, frac);
     updateTrack(t);
     placeCamera();
     R.render(scene, cam);
