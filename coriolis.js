@@ -1502,8 +1502,11 @@
       sLandRing.scale.setScalar(Math.max(0.001, back));
       sLandRing.material.opacity = Math.min(1, pop * 3);
     }
-    // Geschwindigkeit v (relativ zur Erde) und Corioliskraft F = −2m·Ω×v (nur die Richtung, Ω entlang +y)
+    // Geschwindigkeit v (relativ zur Erde) und Corioliskraft F = −2m·Ω×v (Ω entlang +y).
+    // Gezeigt wird nur der waagrechte Anteil (∝ 2Ω·sin φ), denn nur er lenkt die Bahn ab; der senkrechte Anteil
+    // (Eötvös-Effekt, bei Flug nach Osten/Westen) würde den Pfeil sonst ins All oder in die Erde kippen.
     const F = vTmp.crossVectors(v, Y);
+    F.addScaledVector(at, -F.dot(at));
     vArrow.visible = vLabel.visible = state.vis.vel && flying;
     fArrow.visible = fLabel.visible = state.vis.acc && flying && F.length() > 0.02;
     vArrow.userData.set(pAt, v.clone().multiplyScalar(0.28));
