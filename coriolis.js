@@ -60,7 +60,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, target: false,
-      omega: true, vel: true, acc: true, shud: true, sspeed: true, scarry: true },   // ab omega: Seite «Aus dem Weltraum»
+      omega: true, vel: true, acc: true, shud: true, sspeed: true, scarry: true },   // ab omega: Seite «Weltraum: Flug»
     // Weltraum-Seite: eigene Breite, Flugrichtung und Flugweite (km), Zeitraffer. Wird nicht gespeichert:
     // Beim Laden der Seite startet sie immer am Äquator, Richtung Norden, 5200 km, in Echtzeit.
     space: { dist: 5200, lat: 0, az: 0, speed: 1 },
@@ -74,7 +74,7 @@
     state.scale = nearest(SCALE_EXAMPLE, K.num(s.scale, 1, 100, state.scale));
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
-    state.page = K.oneOf(s.page, ["globe", "space", "example"], state.page);
+    state.page = K.oneOf(s.page, ["globe", "space", "example", "hurricane"], state.page);
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
       ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
@@ -85,6 +85,9 @@
     saved.save(rest);
   };
 
+  // Weitere Seiten in eigenen Dateien (z. B. hurricane.js) melden sich über LinlabCoriolis.register an
+  const hooks = {};
+  const hurricane = () => (state.page === "hurricane" ? hooks.hurricane : null);
   let tau = 0;
   let playing = true;
   let last = 0;
@@ -417,7 +420,7 @@
   let gPitch = 0.28;
   let gDist = 6.2;
 
-  // ---------- Seite «Aus dem Weltraum»: Erde von aussen, echte Distanzen ----------
+  // ---------- Seite «Weltraum: Flug»: Erde von aussen, echte Distanzen ----------
   // Geplant: Grosskreis vom Abschussort in Flugrichtung bis zum Ziel.
   // Tatsächlich: gleiche Geschwindigkeit, aber die Flugrichtung dreht laufend um 2Ω·sin φ (waagrechter Anteil der
   // Corioliskraft), φ = Breite unter dem Flugzeug. Nordhalbkugel nach rechts, Südhalbkugel nach links.
@@ -1219,7 +1222,8 @@
     stars.visible = state.vis.stars;
     const globe = state.page === "globe";
     const space = state.page === "space";
-    els.hud.hidden = !((state.page === "example" && state.vis.hud) || (state.page === "space" && state.vis.shud));
+    els.hud.hidden = !((state.page === "example" && state.vis.hud) || (state.page === "space" && state.vis.shud)
+      || (state.page === "hurricane" && hooks.hurricane && hooks.hurricane.hud()));
     omegaGroup.visible = state.vis.omega;
     gStars.visible = state.vis.stars;
     globeAxis.visible = state.globe.axis;
@@ -1525,6 +1529,7 @@
     gCam.updateProjectionMatrix();
     sCam.aspect = w / h;
     sCam.updateProjectionMatrix();
+    if (hooks.hurricane) hooks.hurricane.resize(w, h);
     return true;
   }
   let sized = false;
@@ -1546,6 +1551,10 @@
     if (state.page === "globe") {
       if (gPlaying) spinAngle = (spinAngle + dt * state.globe.scale * OM) % (2 * Math.PI);
       drawGlobe();
+      return;
+    }
+    if (state.page === "hurricane") {
+      if (hooks.hurricane) hooks.hurricane.frame(dt);
       return;
     }
     if (viewBlend < 1) {
@@ -1583,6 +1592,7 @@
       fov0 = fov;
       gDist0 = gDist;
       sDist0 = sDist;
+      if (hurricane()) hurricane().pinchStart();
     }
   });
   W.addEventListener("pointermove", e => {
@@ -1594,6 +1604,8 @@
     } else if (ptrs.size === 1 && state.page === "space") {
       sYawOff -= (e.clientX - pr[0]) * 0.008;
       sPitchOff = K.clamp(sPitchOff + (e.clientY - pr[1]) * 0.006, -2.9, 2.9);
+    } else if (ptrs.size === 1 && state.page === "hurricane") {
+      if (hurricane()) hurricane().rotate(e.clientX - pr[0], e.clientY - pr[1]);
     } else if (ptrs.size === 1) {
       if (state.view === "cockpit") {
         // 1st POV: Blick fest, nicht verschiebbar
@@ -1609,6 +1621,7 @@
       const ratio = pinch0 / Math.max(1, Math.hypot(q[0][0] - q[1][0], q[0][1] - q[1][1]));
       if (state.page === "globe") gDist = Math.min(12, Math.max(2.2, gDist0 * ratio));
       else if (state.page === "space") sDist = Math.min(12, Math.max(1.8, sDist0 * ratio));
+      else if (state.page === "hurricane") { if (hurricane()) hurricane().pinch(ratio); }
       else if (state.view === "cockpit") { /* 1st POV: kein Zoom */ }
       else dist = clampD(dist0 * ratio);
     }
@@ -1643,6 +1656,7 @@
     e.preventDefault();
     if (state.page === "globe") gDist = Math.min(12, Math.max(2.2, gDist * Math.exp(e.deltaY * 0.001)));
     else if (state.page === "space") sDist = Math.min(12, Math.max(1.8, sDist * Math.exp(e.deltaY * 0.001)));
+    else if (state.page === "hurricane") { if (hurricane()) hurricane().wheel(e.deltaY); }
     else if (state.view === "cockpit") { /* 1st POV: kein Zoom */ }
     else dist = clampD(dist * Math.exp(e.deltaY * 0.001));
   }, { passive: false });
@@ -1748,6 +1762,7 @@
     rebuildStatic();
     rebuildDyn();
     setPlay(false);
+    if (hooks.hurricane) hooks.hurricane.reset();
     syncPage();
     persist();
   });
@@ -1758,5 +1773,16 @@
   setPlay(false);
   syncPage();
   new ResizeObserver(() => { sized = resize(); }).observe(W);
-  window.LinlabCoriolis = { render };
+  window.LinlabCoriolis = {
+    render,
+    // Bausteine für Seiten in eigenen Dateien
+    kit: { THREE, K, R, W, COL, FONT, txt, makeArrow, makeStars, onSphere, segments, ICON_PLAY, ICON_PAUSE,
+      hud: () => els.hud, active: () => state.page === "hurricane" && !panel.hidden && root.classList.contains("applications-active") },
+    register(name, impl) {
+      hooks[name] = impl;
+      sized = false;
+      applyVis();
+    },
+    refreshVis: () => applyVis()
+  };
 })();

@@ -1904,7 +1904,8 @@
           <div class="lk-segment cor-pages" role="group" aria-label="Seite">
             <button class="quiet-btn" type="button" data-cor-page="globe" aria-pressed="true">Globales Koordinatensystem</button>
             <button class="quiet-btn" type="button" data-cor-page="example" aria-pressed="false">Auf der Erde</button>
-            <button class="quiet-btn" type="button" data-cor-page="space" aria-pressed="false">Aus dem Weltraum</button>
+            <button class="quiet-btn" type="button" data-cor-page="space" aria-pressed="false">Weltraum: Flug</button>
+            <button class="quiet-btn" type="button" data-cor-page="hurricane" aria-pressed="false">Weltraum: Hurrikan</button>
           </div>
           <button class="app-reset" id="cor-reset" type="button" aria-label="Zurücksetzen" title="Zurücksetzen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
         </header>
@@ -1985,6 +1986,38 @@
             </div>
           </section>
           </div>
+          <div class="cor-page" data-cor-page-content="hurricane" hidden>
+          <section class="application-control-section">
+            <h3>Ablauf</h3>
+            <div class="cor-time">
+              <button class="primary-btn" id="hur-play" type="button" aria-label="Abspielen" title="Abspielen"></button>
+              <label class="application-range"><div>Zeit <output id="hur-tmO">0 h</output></div><input id="hur-tm" type="range" min="0" max="1000" step="1" value="0"></label>
+            </div>
+            <label class="application-range"><div>Tempo <output id="hur-speedO">×1</output></div><input id="hur-speed" type="range" min="0" max="3" step="1" value="1"></label>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Ort</h3>
+            <label class="application-range"><div>Breitengrad <output id="hur-latO">15° N</output></div><input id="hur-lat" type="range" min="-60" max="60" step="1" value="15"></label>
+            <label class="application-range"><div>Längengrad <output id="hur-lonO">45° W</output></div><input id="hur-lon" type="range" min="-180" max="180" step="1" value="-45"></label>
+            <div class="cor-switches">
+              <label class="checkbox-line" for="hur-rot">Erddrehung<input id="hur-rot" type="checkbox" checked></label>
+              <label class="checkbox-line" for="hur-track">Zugbahn<input id="hur-track" type="checkbox"></label>
+            </div>
+          </section>
+
+          <section class="application-control-section">
+            <h3>Anzeige</h3>
+            <div class="cor-switches">
+              <label class="checkbox-line" for="hur-v-parts">Partikel<input id="hur-v-parts" data-hur-v="parts" type="checkbox" checked></label>
+              <label class="checkbox-line" for="hur-v-traj">Trajektorien<input id="hur-v-traj" data-hur-v="traj" type="checkbox" checked></label>
+              <label class="checkbox-line" for="hur-v-clouds">Wolken<input id="hur-v-clouds" data-hur-v="clouds" type="checkbox" checked></label>
+              <label class="checkbox-line" for="hur-v-isobars">Isobaren<input id="hur-v-isobars" data-hur-v="isobars" type="checkbox" checked></label>
+              <label class="checkbox-line" for="hur-v-forces">Kräfte<input id="hur-v-forces" data-hur-v="forces" type="checkbox"></label>
+              <label class="checkbox-line" for="hur-v-hud">Live-Anzeigen<input id="hur-v-hud" data-hur-v="hud" type="checkbox" checked></label>
+            </div>
+          </section>
+          </div>
         </aside>
       </div>
 
@@ -2042,7 +2075,8 @@
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./fourier.js?v=2026-11-26-9"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
-  <script src="./coriolis.js?v=2026-12-03-14"></script>
+  <script src="./coriolis.js?v=2026-12-03-15"></script>
+  <script src="./hurricane.js?v=2026-12-03-9"></script>
   <script>
   (() => {
     "use strict";
