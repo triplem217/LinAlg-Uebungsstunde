@@ -70,7 +70,7 @@
   (() => {
     const s = saved.load();
     if (!s) return;
-    state.dist = Math.round(K.num(s.dist, 5, 50, state.dist));
+    state.dist = Math.round(K.num(s.dist, 5, 300, state.dist));
     state.scale = nearest(SCALE_EXAMPLE, K.num(s.scale, 1, 100, state.scale));
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
