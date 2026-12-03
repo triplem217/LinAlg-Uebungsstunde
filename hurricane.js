@@ -50,7 +50,7 @@
   const R_CLOUD = 700e3;
   const DRAW = 3;                       // im Bild 3× vergrössert (gerechnet wird in echter Grösse)
   const U = DRAW / RE;                  // Meter → Bildeinheiten (Erdradius = 1)
-  const TRACK_LON = 40;                 // Zugbahn: 40° Länge nach Westen (Kapverden → Karibik)
+  const TRACK_LON = 40;                 // der Sturm zieht in 72 h 40° Länge nach Westen (Kapverden → Karibik)
   const CORI_EVERY = 15;                // Corioliskraft-Pfeil an jedem 15. Paket
   const PHASES = [[0, "Ruhige Luft"], [6, "Tief entsteht"], [20, "Einströmen"], [32, "Spirale wächst"], [54, "Voller *"]];
 
@@ -58,7 +58,7 @@
   const dpAt = t => DP_MAX * smooth(6 * 3600, 54 * 3600, t);
 
   // ---------- Zustand (wird nicht gespeichert) ----------
-  const defaults = () => ({ lat: 15, lon: -45, track: false, rot: true, speed: 1,
+  const defaults = () => ({ lat: 15, lon: -20, rot: true, speed: 1,
     vis: { parts: true, traj: true, clouds: true, isobars: true, cori: true, forces: false, hud: true } });
   const st = defaults();
   let tPlay = 0;              // angezeigte Zeit (s)
@@ -67,9 +67,9 @@
   let rebuildAt = 0;                     // Ort-Regler: erst neu rechnen, wenn man kurz innehält
   let scrubTo = null;
 
-  // ---------- Zugbahn ----------
-  // Ohne Zugbahn bleibt das Zentrum fest. Mit Zugbahn zieht es in 72 h gleichmässig 40° Länge nach Westen,
-  // entlang des Breitengrads (beim Einschalten: Start vor Afrika bei den Kapverden, Ziel Karibik).
+  // ---------- Zug des Sturms ----------
+  // Der Sturm zieht immer: in 72 h gleichmässig 40° Länge nach Westen, entlang des Breitengrads.
+  // Breite und Länge der Regler sind der Startort (Standard: vor Afrika bei den Kapverden, Ziel Karibik).
   const startBasis = () => {
     const c = onSphere(st.lat * DEG, st.lon * DEG);
     let e = new THREE.Vector3(0, 1, 0).cross(c);
@@ -79,9 +79,9 @@
     return { c, e, n };
   };
   // Zentrum zur Zeit t (Einheitsvektor) und seine geografische Breite
+  const lonShift = t => TRACK_LON * K.clamp(t / (HOURS * 3600), 0, 1);
   function centerAt(t) {
-    if (!st.track) return startBasis().c;
-    const lon = st.lon - TRACK_LON * K.clamp(t / (HOURS * 3600), 0, 1);
+    const lon = st.lon - lonShift(t);
     return onSphere(st.lat * DEG, lon * DEG);
   }
   const latOf = v => Math.asin(K.clamp(v.y, -1, 1));
@@ -666,38 +666,20 @@
     coriGeo.attributes.position.needsUpdate = true;
   }
 
-  // Zugbahn als Linie auf der Erde
-  const trackLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xef9f27, transparent: true, opacity: 0.85 }));
-  trackLine.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array((HOURS * 4 + 2) * 3), 3));
-  trackLine.frustumCulled = false;
-  scene.add(trackLine);
-  function updateTrack(t) {
-    trackLine.visible = st.track;
-    if (!st.track) return;
-    const pos = trackLine.geometry.attributes.position;
-    const n = Math.max(2, Math.floor((t / 3600) * 4) + 1);
-    for (let k = 0; k < n; k += 1) {
-      const c = centerAt(Math.min(t, (k / 4) * 3600)).multiplyScalar(1.005);
-      pos.setXYZ(k, c.x, c.y, c.z);
-    }
-    pos.needsUpdate = true;
-    trackLine.geometry.setDrawRange(0, n);
-  }
-
   // ---------- Kamera (frei: ziehen dreht, Rad zoomt) ----------
   let yawOff = 0;
   let pitchOff = 0;
-  const DIST0 = 2.6;
+  const DIST0 = 3.1;                       // weit genug, dass Start und Ziel im Bild sind
   let dist = DIST0;
   let dist0 = dist;
-  // Bezugspunkt der Kamera: das Zentrum, mit Zugbahn die Mitte der Bahn (so ist der ganze Weg im Bild)
+  // Bezugspunkt der Kamera: die Mitte der Bahn (so ist der ganze Weg im Bild); über dem Sturm: sein Zentrum
   // Nach einem Klick auf den Sturm schwebt die Kamera über ihm und folgt ihm (follow).
   let follow = false;
   let flight = null;                       // laufender Flug der Kamera über den Sturm
   const HOVER_DIST = 2.25;                 // Abstand über dem Sturm: ganz im Bild, gut gross
   const HOVER_MS = 1400;
   const camRef = () => (follow ? centerAt(tPlay)
-    : st.track ? onSphere(st.lat * DEG, (st.lon - TRACK_LON / 2) * DEG) : startBasis().c);
+    : onSphere(st.lat * DEG, (st.lon - TRACK_LON / 2) * DEG));
   const latLon = v => [Math.asin(K.clamp(v.y / v.length(), -1, 1)), Math.atan2(-v.z, v.x)];
   const wrapPi = a => Math.atan2(Math.sin(a), Math.cos(a));
   function hoverStorm() {
@@ -731,7 +713,7 @@
   // ---------- Bedienelemente ----------
   const els = {
     play: $("hur-play"), tm: $("hur-tm"), tmO: $("hur-tmO"), speed: $("hur-speed"), speedO: $("hur-speedO"),
-    lat: $("hur-lat"), latO: $("hur-latO"), lon: $("hur-lon"), lonO: $("hur-lonO"), track: $("hur-track"), rot: $("hur-rot"),
+    lat: $("hur-lat"), latO: $("hur-latO"), lon: $("hur-lon"), lonO: $("hur-lonO"), rot: $("hur-rot"),
     vis: [...root.querySelectorAll("[data-hur-v]")]
   };
   const fmtTime = t => {
@@ -753,7 +735,6 @@
     els.lon.value = st.lon;
     els.speedO.textContent = `×${st.speed}`;
     els.speed.value = SPEEDS.indexOf(st.speed);
-    els.track.checked = st.track;
     els.rot.checked = st.rot;
     els.vis.forEach(inp => { inp.checked = st.vis[inp.dataset.hurV]; });
     els.tm.value = Math.round((tPlay / (HOURS * 3600)) * 1000);
@@ -780,18 +761,6 @@
     rebuildAt = performance.now() + 160;
     labels();
   }));
-  // Zugbahn einschalten: Start vor Afrika (Kapverden), die Kamera schaut auf die Mitte der Bahn
-  els.track.addEventListener("change", () => {
-    st.track = els.track.checked;
-    if (st.track) { st.lat = 15; st.lon = -20; }
-    follow = false;
-    flight = null;
-    yawOff = 0;
-    pitchOff = 0;
-    dist = st.track ? 3.1 : DIST0;          // mit Zugbahn etwas weiter weg, damit Start und Ziel im Bild sind
-    needRebuild = true;
-    labels();
-  });
   els.rot.addEventListener("change", () => { st.rot = els.rot.checked; needRebuild = true; });
   els.vis.forEach(inp => inp.addEventListener("change", () => {
     st.vis[inp.dataset.hurV] = inp.checked;
@@ -829,8 +798,9 @@
     flight = null;
     const oLat = Math.asin(K.clamp(old.y, -1, 1));
     const oLon = Math.atan2(-old.z, old.x);
+    // der Sturm soll jetzt dort sein, wo man klickt: Startort um die bisher gezogene Strecke weiter östlich
     st.lat = Math.round(K.clamp(Math.asin(K.clamp(hit.y, -1, 1)) / DEG, -60, 60));
-    st.lon = Math.round(Math.atan2(-hit.z, hit.x) / DEG);
+    st.lon = Math.round(wrapPi(Math.atan2(-hit.z, hit.x) + lonShift(tPlay) * DEG) / DEG);
     const nw = camRef();
     pitchOff += oLat - Math.asin(K.clamp(nw.y, -1, 1));
     yawOff += oLon - Math.atan2(-nw.z, nw.x);
@@ -945,7 +915,6 @@
     if (st.vis.isobars) updateIsobars(t);
     updateForces(t, frac);
     updateCori(t, frac);
-    updateTrack(t);
     stepFlight();
     placeCamera();
     R.render(scene, cam);
