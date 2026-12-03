@@ -580,8 +580,8 @@
     const vGround = east.clone().multiplyScalar(SPEED_LEN * cosNow);
     carryArrow.visible = cos0 > 1e-3;
     groundArrow.visible = cosNow > 1e-3;
-    // etwas südlich des Punkts, damit die Pfeile nicht auf dem Corioliskraft-Pfeil liegen (der zeigt oft auch nach Osten)
-    const base = pAt.clone().addScaledVector(north, -0.04);
+    // direkt am Punkt; liegen sie auf dem Corioliskraft-Pfeil (der zeigt oft auch nach Osten), wird das in Kauf genommen
+    const base = pAt;
     if (carryArrow.visible) carryArrow.userData.set(base, vCarry);
     if (groundArrow.visible) groundArrow.userData.set(base.clone().addScaledVector(at, 0.004), vGround);
     carryLabel.userData.set(kmhAt(cos0));
