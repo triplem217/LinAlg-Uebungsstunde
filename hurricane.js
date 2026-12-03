@@ -758,7 +758,7 @@
   // Rechenschritten; vorne breit, nach hinten schmaler und dunkler (additiv = leuchtend). Breiter als die
   // globalen Linien, damit die Luft, die ins Tief strömt, hervorsticht.
   const TV = TRAIL;                      // Punkte pro Band: aktuelle Lage plus TRAIL − 1 frühere
-  const TW = 0.0017;                     // halbe Breite vorne (Erdradien)
+  const TW = 0.0007;                     // halbe Breite vorne (Erdradien)
   const trailGeo = new THREE.BufferGeometry();
   const trailPos = new Float32Array(NP * TV * 2 * 3);
   const trailCol = new Float32Array(NP * TV * 2 * 3);
