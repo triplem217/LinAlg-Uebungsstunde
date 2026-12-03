@@ -12,7 +12,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | Basiswechsel – Fourier | Eine Schwingung als Summe von fünf Sinus-Schwingungen, dazu ihr Spektrum |
-| Basiswechsel – Drehende Systeme | Vier Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; auf der Erde: ein Flugzeug fliegt auf der Bahn eines Artilleriegeschosses raumfest geradeaus (Bild aufs Seitenleitwerk: Datei heck.png neben index.html, nur über einen Server), die Erde dreht sich darunter weg (1st oder 3rd POV); aus dem Weltraum: echte Distanzen bis 10000 km in echter Zeit (mit Zeitraffer), Drehvektor, v, Corioliskraft F, Tempo der Breitenkreise, mitgenommenes Tempo am Flugzeug und Live-Anzeige; startet am Äquator Richtung Norden, 5200 km; Weltraum: Hurrikan: ein Tief entsteht, Luft strömt ein und wird von der Corioliskraft zur Spirale abgelenkt (im Bild 3× vergrössert; Partikel mit Schweifen, Corioliskraft-Pfeile, Trajektorien, Wolken mit Auge, Isobaren, Kräfte; Ort per Regler oder Klick, Erddrehung schaltbar, Zugbahn von den Kapverden zur Karibik) |
+| Basiswechsel – Drehende Systeme | Vier Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; auf der Erde: ein Flugzeug fliegt auf der Bahn eines Artilleriegeschosses raumfest geradeaus (Bild aufs Seitenleitwerk: Datei heck.png neben index.html, nur über einen Server), die Erde dreht sich darunter weg (1st oder 3rd POV); aus dem Weltraum: echte Distanzen bis 10000 km in echter Zeit (mit Zeitraffer), Drehvektor, v, Corioliskraft F, Tempo der Breitenkreise, mitgenommenes Tempo am Flugzeug und Live-Anzeige; startet am Äquator Richtung Norden, 5200 km; Weltraum: Stürme: ein Tief entsteht, Luft strömt ein und wird von der Corioliskraft zur Spirale abgelenkt (im Bild 3× vergrössert; Partikel mit Schweifen, Corioliskraft-Pfeile, Trajektorien, Wolken mit Auge, Isobaren, Kräfte; Ort per Regler oder Klick, Erddrehung schaltbar, Zugbahn von den Kapverden zur Karibik) |
 
 ## Starten
 
@@ -54,7 +54,7 @@ lr-building.js      LR-Zerlegung: Federn
 basis-change.js     Basiswechsel
 fourier.js          Basiswechsel – Fourier
 coriolis.js         Basiswechsel – Drehende Systeme (Coriolis)
-hurricane.js        Basiswechsel – Drehende Systeme, Seite «Weltraum: Hurrikan»
+hurricane.js        Basiswechsel – Drehende Systeme, Seite «Weltraum: Stürme»
 vendor/three/       three.js r164 (MIT-Lizenz) für die 3D-Ansicht, siehe vendor/three/README.md
 vendor/fonts/       Schrift Inter (SIL Open Font License, siehe OFL-Inter.txt)
 vendor/coastline/   Küstenlinien von Natural Earth (gemeinfrei) für die Weltraum-Ansicht
