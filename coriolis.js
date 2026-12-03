@@ -21,7 +21,7 @@
   const G = 9.81;
   const N = 240;               // Stützpunkte der Flugbahn
   const PLAY_SECONDS = 12;     // jeder Flug dauert im Bild 12 s
-  // Artillerie: 30 km in 70 s. Bei anderer Schussweite bleibt der Abschusswinkel gleich, also T ∝ √D.
+  // Artillerie: 30 km in 70 s. Bei anderer Flugweite bleibt der Abschusswinkel gleich, also T ∝ √D.
   const BASE = { D: 30000, T: 70 };
   // Echte Erddrehung 1/240 °/s, im Bild mit einem Faktor beschleunigt. Feste Stufen, damit runde Zahlen erscheinen.
   // ×3600 heisst: eine Sekunde im Bild ist eine Stunde, ein Tag dauert 24 s.
@@ -61,7 +61,7 @@
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
       omega: true, vel: true, acc: true },   // die letzten drei: Seite «Aus dem Weltraum»
-    space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Schussweite in km, Skalierung der Erddrehung
+    space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Flugweite in km, Skalierung der Erddrehung
     globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
   const state = defaults();
@@ -984,14 +984,6 @@
     img.src = `./${names[0]}`;
   })(["heck.png", "heck.jpg", "heck.jpeg", "heck.webp"]);
 
-  // Distanz zum Ziel als flaches Band auf dem Boden (dicker als eine Linie, am Beamer gut sichtbar)
-  const distG = new THREE.BufferGeometry();
-  distG.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(12), 3));
-  distG.setIndex([0, 1, 2, 0, 2, 3]);
-  const distMesh = new THREE.Mesh(distG, new THREE.MeshBasicMaterial({ color: COL.dist, side: THREE.DoubleSide, transparent: true, opacity: 0.9 }));
-  distMesh.frustumCulled = false;
-  scene.add(distMesh);
-
   function rebuildStatic() {
     clean(gS);
     clean(iS);
@@ -1141,7 +1133,6 @@
     if (trail) trail.visible = !cockpit;
     if (gtrack) gtrack.visible = !cockpit;
     if (tgt) tgt.visible = state.vis.target;
-    distMesh.visible = state.vis.target && tau >= 1;
   }
   function syncPage() {
     els.pages.forEach(btn => btn.setAttribute("aria-pressed", String(btn.dataset.corPage === state.page)));
@@ -1278,22 +1269,6 @@
     x.fill();
   }
 
-  // Enddistanz zum Ziel: erst nach dem Aufschlag, als Band vom Aufschlagpunkt zum Ziel
-  function updateDistance(t, th) {
-    distMesh.visible = state.vis.target && tau >= 1;
-    if (!distMesh.visible) return;
-    const a = surf(p.A, p.vh * t, 0.2 * p.u);                    // Aufschlagpunkt (raumfest)
-    const b = surf(p.A, p.D, 0.2 * p.u).applyAxisAngle(Y, th);   // Ziel, dreht mit der Erde
-    const d = b.clone().sub(a);
-    const w = new THREE.Vector3().crossVectors(d, Y);
-    if (w.lengthSq() < 1e-9) w.set(1, 0, 0);
-    const mid = a.clone().add(b).multiplyScalar(0.5);
-    w.normalize().multiplyScalar(K.clamp(mid.distanceTo(cam.position) * 0.004, 0.01, 3));
-    const arr = distG.attributes.position.array;
-    [a.clone().add(w), a.clone().sub(w), b.clone().sub(w), b.clone().add(w)].forEach((q, i) => arr.set([q.x, q.y, q.z], i * 3));
-    distG.attributes.position.needsUpdate = true;
-  }
-
   const tmpV = new THREE.Vector3();
   const ndc = new THREE.Vector3();
   const HOVER_MIN = 6;   // so nahe kommt die Kamera den Kreisen höchstens
@@ -1418,7 +1393,6 @@
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
     }
-    updateDistance(t, th);
     scaleMarkers();
     stars.position.copy(cam.position);
     R.render(scene, cam);
@@ -1688,7 +1662,7 @@
       persist();
     });
   });
-  // Schussweite: Massstab und Boden hängen davon ab, darum höchstens einmal pro Bild neu aufbauen
+  // Flugweite: Massstab und Boden hängen davon ab, darum höchstens einmal pro Bild neu aufbauen
   els.dist.addEventListener("input", () => {
     state.dist = Number(els.dist.value);
     els.distO.textContent = `${state.dist} km`;
