@@ -27,7 +27,7 @@
   // ×3600 heisst: eine Sekunde im Bild ist eine Stunde, ein Tag dauert 24 s.
   const SCALE_GLOBE = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 3600, 5000, 10000];
   const SCALE_EXAMPLE = [1, 2, 3, 5, 10, 20, 30, 50, 100];
-  const SCALE_SPACE = [1, 2, 3, 5, 10];       // Weltraum-Seite: echte Distanzen, darum nur bis ×10
+  const SPEED_SPACE = [1, 2, 5, 10, 20, 50, 100, 200];   // Weltraum-Seite: Zeitraffer (×1 = Echtzeit)
   const nearest = (list, x) => list.reduce((a, b) => (Math.abs(Math.log(b / x)) < Math.abs(Math.log(a / x)) ? b : a));
   const COL = { sky: 0x0b1626, ground: 0x13211a, gmin: 0x22362a, gmaj: 0x3b5c46, amber: 0xef9f27, teal: 0x5dcaa5, coral: 0xf0997b, dist: 0xc3a6ff };
   const DIST_CSS = "#c3a6ff";
@@ -61,7 +61,9 @@
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
       omega: true, vel: true, acc: true, shud: true, sspeed: true },   // die letzten fünf: Seite «Aus dem Weltraum»
-    space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Flugweite in km, Skalierung der Erddrehung
+    // Weltraum-Seite: eigene Breite, Flugrichtung und Flugweite (km), Zeitraffer. Wird nicht gespeichert:
+    // Beim Laden der Seite startet sie immer am Äquator, Richtung Norden, 5200 km, in Echtzeit.
+    space: { dist: 5200, lat: 0, az: 0, speed: 1 },
     globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
   const state = defaults();
@@ -73,17 +75,13 @@
     state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
     state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
     state.page = K.oneOf(s.page, ["globe", "space", "example"], state.page);
-    if (s.space) {
-      state.space.dist = Math.round(K.num(s.space.dist, 2000, 10000, state.space.dist) / 100) * 100;
-      state.space.scale = nearest(SCALE_SPACE, K.num(s.space.scale, 1, 10, state.space.scale));
-    }
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
       ["axis", "basis", "grid"].forEach(key => { state.globe[key] = K.bool(s.globe[key], state.globe[key]); });
     }
   })();
   const persist = () => {
-    const { vis, view, ...rest } = state;   // Anzeigen und Perspektive starten immer gleich
+    const { vis, view, space, ...rest } = state;   // Anzeigen, Perspektive und Weltraum-Seite starten immer gleich
     saved.save(rest);
   };
 
@@ -568,7 +566,7 @@
   }
   function rebuildSpace() {
     clean(sDyn);
-    const la = state.lat * DEG;
+    const la = state.space.lat * DEG;
     const lo = HOME_LON;
     sp = {
       P: onSphere(la, lo),
@@ -577,8 +575,8 @@
     };
     const D = state.space.dist * 1000;
     const T = BASE.T * Math.sqrt(D / BASE.D);    // gleicher Abschusswinkel wie im Beispiel: T ∝ √D
-    const A = (state.az * Math.PI) / 180;
-    const k = state.space.scale;
+    const A = (state.space.az * Math.PI) / 180;
+    const k = 1;                                 // echte Erddrehung; schneller wird es nur mit dem Zeitraffer
     const sigma = D / RE;
     const ds = sigma / SN;
     const dt = T / SN;
@@ -1126,8 +1124,8 @@
     dist: $("cor-dist"),
     sdist: $("cor-sdist"),
     sdistO: $("cor-sdistO"),
-    sscale: $("cor-sscale"),
-    sscaleO: $("cor-sscaleO"),
+    sspeed: $("cor-sspeed"),
+    sspeedO: $("cor-sspeedO"),
     distO: $("cor-distO"),
     scale: $("cor-scale"),
     scaleO: $("cor-scaleO"),
@@ -1202,20 +1200,21 @@
     applyVis();
   }
   function labels() {
-    const l = state.lat;
+    const geo = state.page === "space" ? state.space : state;   // Breite und Flugrichtung der aktiven Seite
+    const l = geo.lat;
     els.latO.textContent = `${Math.abs(l)}°${l > 0 ? " N" : l < 0 ? " S" : ""}`;
-    els.azO.textContent = AZN[state.az] || `${state.az}°`;
+    els.azO.textContent = AZN[geo.az] || `${geo.az}°`;
     els.scaleO.textContent = `×${fmtK(p.k)}`;
     els.distO.textContent = `${state.dist} km`;
     els.vis.forEach(input => { input.checked = state.vis[input.dataset.corT]; });
     els.dist.value = state.dist;
     els.scale.value = SCALE_EXAMPLE.indexOf(state.scale);
-    els.lat.value = state.lat;
-    els.az.value = state.az;
+    els.lat.value = geo.lat;
+    els.az.value = geo.az;
     els.sdist.value = state.space.dist;
     els.sdistO.textContent = `${state.space.dist.toLocaleString("de-CH")} km`;
-    els.sscale.value = SCALE_SPACE.indexOf(state.space.scale);
-    els.sscaleO.textContent = `×${state.space.scale}`;
+    els.sspeed.value = SPEED_SPACE.indexOf(state.space.speed);
+    els.sspeedO.textContent = state.space.speed === 1 ? "Echtzeit" : `×${state.space.speed}`;
     syncView();
   }
 
@@ -1455,31 +1454,23 @@
     R.render(gScene, gCam);
   }
 
-  // Live-Anzeige im Weltraum: Zahlen der gezeigten Bahn. Ist die Erddrehung skaliert (×k), ist auch die Ablenkung
-  // etwa k-mal grösser als in Wirklichkeit; dann steht der echte Wert daneben.
+  // Live-Anzeige im Weltraum; am Schluss die Distanz zwischen Aufschlagpunkt und Ziel
   const fmtKm = m => {
     const km = Math.abs(m) / 1000;
     return km < 10 ? `${nf(km, km < 1 ? 2 : 1)} km` : `${Math.round(km).toLocaleString("de-CH")} km`;
   };
-  function spaceHud(t, at, i, f) {
+  function spaceHud(t, at) {
     if (!state.vis.shud) return;
-    const m = '<span class="cor-dim">';
-    const k = sim.k;
-    const flown = tau * sim.D;
-    // geplanter Punkt zur gleichen Zeit und Flugrichtung dort
-    const plan = sim.planned[i].clone().lerp(sim.planned[i + 1], f).normalize();
-    const head = sim.planned[i + 1].clone().sub(sim.planned[i]).normalize();
-    const off = RE * Math.acos(K.clamp(plan.dot(at), -1, 1));
-    const side = at.clone().sub(plan).dot(head.clone().cross(plan));
-    const lr = off < 1 ? "" : side > 0 ? " rechts" : " links";
     const lat = (Math.asin(K.clamp(at.y, -1, 1)) * 180) / Math.PI;
-    const rot = OM * t;
     let html = `Zeit ${fmtTime(t)} / ${fmtTime(sim.T)}<br>`
-      + `Geflogen ${fmtKm(flown)} / ${fmtKm(sim.D)}<br>`
-      + `Breite ${nf(Math.abs(lat), 1)}° ${lat >= 0 ? "N" : "S"}<br>`
-      + `Erddrehung ${fmtDeg(rot)}${k > 1 ? ` ${m}· im Bild ${fmtDeg(rot * k)}</span>` : ""}<br>`
-      + `Ablenkung ${fmtKm(off)}${lr}${k > 1 ? ` ${m}· echt etwa ${fmtKm(off / k)}</span>` : ""}`;
-    if (tau >= 1) html += `<br><span style="color:#F0997B">Distanz zum Ziel ${fmtKm(off)}</span>`;
+      + `Geflogen ${fmtKm(tau * sim.D)} / ${fmtKm(sim.D)}<br>`
+      + `Breite ${nf(Math.abs(lat), 1)}° ${lat > 0.05 ? "N" : lat < -0.05 ? "S" : ""}<br>`
+      + `Erddrehung ${fmtDeg(OM * t)}`;
+    if (tau >= 1) {
+      const goal = sim.planned[SN];
+      const miss = RE * Math.acos(K.clamp(goal.dot(sim.pos[SN].clone().normalize()), -1, 1));
+      html += `<br><span style="color:#F0997B">Distanz zum Ziel ${fmtKm(miss)}</span>`;
+    }
     els.hud.innerHTML = html;
   }
 
@@ -1531,7 +1522,7 @@
     sStars.position.copy(sCam.position);
     placeSpeeds();
     R.render(sScene, sCam);
-    spaceHud(t, at, i, f);
+    spaceHud(t, at);
     els.tmO.textContent = fmtTime(t);
   }
 
@@ -1578,7 +1569,9 @@
       applyVis();
     }
     if (playing) {
-      tau = Math.min(1, Math.max(0, tau + dt / PLAY_SECONDS));
+      // «Auf der Erde» dauert jeder Flug 12 s; im Weltraum echte Flugzeit, mit dem Zeitraffer schneller
+      const span = state.page === "space" && sim ? sim.T / state.space.speed : PLAY_SECONDS;
+      tau = Math.min(1, Math.max(0, tau + dt / span));
       els.tm.value = Math.round(tau * 1000);
       if (tau >= 1) setPlay(false);
     }
@@ -1688,8 +1681,14 @@
   });
   [["lat", els.lat], ["az", els.az]].forEach(([key, input]) => {
     input.addEventListener("input", () => {
-      state[key] = Number(input.value);
-      rebuildDyn();
+      if (state.page === "space") {
+        state.space[key] = Number(input.value);
+        rebuildSpace();
+      } else {
+        state[key] = Number(input.value);
+        rebuildDyn();
+      }
+      labels();
       persist();
     });
   });
@@ -1700,13 +1699,15 @@
     rebuildPending = true;
     persist();
   });
-  [["dist", els.sdist, v => Number(v)], ["scale", els.sscale, v => SCALE_SPACE[Number(v)]]].forEach(([key, input, read]) => {
-    input.addEventListener("input", () => {
-      state.space[key] = read(input.value);
-      rebuildSpace();
-      labels();
-      persist();
-    });
+  els.sdist.addEventListener("input", () => {
+    state.space.dist = Number(els.sdist.value);
+    rebuildSpace();
+    labels();
+  });
+  // Zeitraffer: ändert nur, wie schnell die Zeit im Bild läuft, nicht die Bahn
+  els.sspeed.addEventListener("input", () => {
+    state.space.speed = SPEED_SPACE[Number(els.sspeed.value)];
+    labels();
   });
   els.tm.addEventListener("input", () => { tau = Number(els.tm.value) / 1000; setPlay(false); });
   els.play.addEventListener("click", () => {
@@ -1722,7 +1723,7 @@
     if (btn.dataset.corPage !== "globe" && btn.dataset.corPage !== state.page) setPlay(false);   // Flug startet nie von selbst
     state.page = btn.dataset.corPage;
     syncPage();
-    syncView();
+    labels();
     persist();
   }));
   els.gplay.addEventListener("click", () => setGPlay(!gPlaying));
