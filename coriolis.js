@@ -60,7 +60,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
-      omega: true, vel: true, acc: true, shud: true },   // die letzten vier: Seite «Aus dem Weltraum»
+      omega: true, vel: true, acc: true, shud: true, sspeed: true },   // die letzten fünf: Seite «Aus dem Weltraum»
     space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Flugweite in km, Skalierung der Erddrehung
     globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
@@ -498,6 +498,41 @@
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     return m;
   };
+  // Tempo der Breitenkreise: Ein Punkt auf der Breite φ bewegt sich mit v = Ω·R·cos φ ostwärts.
+  // Auf jedem gezeichneten Breitenkreis ein Pfeil (Länge ∝ v) mit dem Wert in km/h. Pfeile und Werte stehen immer
+  // auf der Seite der Erde, die man gerade sieht (etwas rechts der Bildmitte), und werden jedes Bild neu gesetzt.
+  const SPEED_LATS = [-75, -60, -45, -30, -15, 0, 15, 30, 45, 60, 75];
+  const speedGroup = new THREE.Group();
+  sSpin.add(speedGroup);
+  const speedMarks = SPEED_LATS.map(la => {
+    const kmh = OM * RE * Math.cos(la * DEG) * 3.6;
+    const arrow = makeArrow(COL.amber, 0.0035, 0.012, 0.036);
+    const label = txt(`${Math.round(kmh).toLocaleString("de-CH")} km/h`, "#EF9F27", 0.1);
+    speedGroup.add(arrow, label);
+    return { la: la * DEG, arrow, label };
+  });
+  const SPEED_LEN = 0.26;                    // Pfeillänge am Äquator (Erdradius = 1)
+  const camLocal = new THREE.Vector3();
+  function placeSpeeds() {
+    speedGroup.visible = state.vis.sspeed;
+    if (!speedGroup.visible) return;
+    sSpin.updateMatrixWorld();
+    camLocal.copy(sCam.position);
+    sSpin.worldToLocal(camLocal).normalize();
+    const lo = Math.atan2(-camLocal.z, camLocal.x) + 32 * DEG;   // Länge des Pfeilanfangs: rechts der Bildmitte
+    speedMarks.forEach(({ la, arrow, label }) => {
+      const start = onSphere(la, lo, 1.01);
+      const east = new THREE.Vector3(-Math.sin(lo), 0, -Math.cos(lo));
+      const vec = east.clone().multiplyScalar(SPEED_LEN * Math.cos(la));
+      // nur auf der sichtbaren Seite
+      const shown = start.dot(camLocal) > 0.25;
+      arrow.visible = label.visible = shown;
+      if (!shown) return;
+      arrow.userData.set(start, vec);
+      // Wert direkt hinter der Pfeilspitze (Mitte des Schilds um die halbe Breite weiter)
+      label.position.copy(start).add(vec).addScaledVector(east, label.scale.x / 2 + 0.015).addScaledVector(start, 0.01);
+    });
+  }
   const sDyn = new THREE.Group();           // erdfest: Bahnen und Marken (neu bei jeder Einstellung)
   sSpin.add(sDyn);
   const projBall = new THREE.Mesh(new THREE.SphereGeometry(0.016, 20, 12), new THREE.MeshBasicMaterial({ color: COL.coral }));
@@ -1129,7 +1164,7 @@
     const globe = state.page === "globe";
     const space = state.page === "space";
     els.hud.hidden = !((state.page === "example" && state.vis.hud) || (state.page === "space" && state.vis.shud));
-    els.mm.hidden = globe || (!space && !state.vis.mm);   // im Weltraum immer da
+    els.mm.hidden = globe || space || !state.vis.mm;   // nur auf der Seite «Auf der Erde»
     omegaGroup.visible = state.vis.omega;
     gStars.visible = state.vis.stars;
     globeAxis.visible = state.globe.axis;
@@ -1494,66 +1529,10 @@
     sCam.lookAt(0, 0, 0);
     headLight.position.copy(sCam.position);
     sStars.position.copy(sCam.position);
+    placeSpeeds();
     R.render(sScene, sCam);
-    drawSpaceMap(x, at);
     spaceHud(t, at, i, f);
     els.tmO.textContent = fmtTime(t);
-  }
-  // Mini-Karte um den Abschussort: Abstand und Richtung wie vom Abschussort aus gesehen, Flugrichtung oben
-  function drawSpaceMap(x, at) {
-    const cv = els.mm;
-    const S = cv.width;
-    const c = cv.getContext("2d");
-    c.clearRect(0, 0, S, S);
-    c.fillStyle = "rgba(8,16,28,0.78)";
-    c.fillRect(0, 0, S, S);
-    const sc = (S * 0.74) / sim.sigma;
-    const ox = S / 2;
-    const oy = S * 0.88;
-    const proj = q => {
-      const sg = Math.acos(K.clamp(q.dot(sp.P), -1, 1));
-      const b = Math.atan2(q.dot(sp.E), q.dot(sp.N)) - sim.A;
-      return [ox + sg * Math.sin(b) * sc, oy - sg * Math.cos(b) * sc];
-    };
-    const goal = proj(sim.planned[SN]);
-    const now = proj(at);
-    c.lineWidth = 1.5 * dpr;
-    c.lineCap = "round";
-    c.setLineDash([4 * dpr, 3 * dpr]);
-    c.strokeStyle = "#5DCAA5";
-    c.beginPath();
-    c.moveTo(ox, oy);
-    c.lineTo(goal[0], goal[1]);
-    c.stroke();
-    c.strokeStyle = "#F0997B";
-    c.beginPath();
-    const n = Math.max(1, Math.round(x));
-    for (let i = 0; i <= n; i += 1) {
-      const q = proj(sim.pos[Math.min(SN, i)]);
-      if (i) c.lineTo(q[0], q[1]); else c.moveTo(q[0], q[1]);
-    }
-    c.lineTo(now[0], now[1]);
-    c.stroke();
-    c.setLineDash([]);
-    if (tau >= 1) {
-      c.strokeStyle = DIST_CSS;
-      c.beginPath();
-      c.moveTo(now[0], now[1]);
-      c.lineTo(goal[0], goal[1]);
-      c.stroke();
-    }
-    c.strokeStyle = "#5DCAA5";
-    c.beginPath();
-    c.arc(goal[0], goal[1], 4 * dpr, 0, 7);
-    c.stroke();
-    c.fillStyle = "#F0997B";
-    c.beginPath();
-    c.arc(now[0], now[1], 3.5 * dpr, 0, 7);
-    c.fill();
-    c.fillStyle = "#D3D1C7";
-    c.beginPath();
-    c.arc(ox, oy, 2.5 * dpr, 0, 7);
-    c.fill();
   }
 
   function resize() {
