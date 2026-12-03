@@ -63,7 +63,12 @@
   const dpAt = tau => DP_MAX * smooth(0, 48 * 3600, tau);              // tau = Zeit seit Beginn des Sturms
   const stormTime = t => K.clamp(t - T0, 0, HOURS * 3600);
   // die Luftpakete des Sturms erscheinen erst, nachdem das Tief sichtbar entstanden ist
-  const fadeIn = t => smooth(T0 + 6 * 3600, T0 + 14 * 3600, t);
+  const fadeIn = t => smooth(T0 + 3 * 3600, T0 + 9 * 3600, t);
+  // Zeitlupe während der Entstehung (Tief bis Spirale, 24–50 h): dort läuft die Uhr halb so schnell, damit man
+  // das Einströmen und die Ablenkung in Ruhe verfolgen kann (bei Tempo ×1 etwa 32 s statt 16 s)
+  const SLOW = 0.5;
+  const slowW = t => smooth(T0 - 2 * 3600, T0 + 1 * 3600, t) * (1 - smooth(T0 + 24 * 3600, T0 + 28 * 3600, t));
+  const rateAt = t => (T_TOTAL / PLAY_SECONDS) * (1 - (1 - SLOW) * slowW(t));
 
   // ---------- Zustand (wird nicht gespeichert) ----------
   const defaults = () => ({ lat: 15, lon: -20, rot: true, speed: 1,
@@ -435,33 +440,54 @@
   let sU = 0;
   let sV = 0;
 
-  // Fliessende Linien: viele Pakete, jedes zieht einen Schweif aus TG Stücken. Pro Bild wird nur das neueste
-  // Stück jedes Pakets geschrieben (Speicher nach Stück-Nummer geordnet, so wird nur ein Block hochgeladen);
-  // Alter und Farbe rechnet der Grafikchip.
+  // Fliessende Linien: viele Pakete, jedes zieht einen Schweif aus TG festen Stücken (je 15 min Modellzeit) und
+  // einem Kopfstück, das in jedem Bild bis zur aktuellen Lage wächst: So bewegen sich die Linien flüssig, auch wenn
+  // ein festes Stück nur alle 15 min Modellzeit dazukommt. Jede Ecke trägt ihre eigene Zeit, damit der Schweif
+  // gleichmässig ausblendet (Speicher nach Stück-Nummer geordnet, so wird nur ein Block hochgeladen).
   const NG = 14000;
-  const TG = 32;                         // Schweif aus 32 Stücken
-  const SEG_DT = 900;                    // ein Stück pro 15 min Modellzeit (Schweif also 8 h lang)
+  const TG = 32;                         // Schweif aus 32 festen Stücken (8 h) plus Kopfstück
+  const SEG_DT = 900;                    // ein festes Stück pro 15 min Modellzeit
   const H_GLOB = 0.0042;
-  const gLat = new Float32Array(NG);
-  const gLon = new Float32Array(NG);
+  const NSLOT = TG + 1;                  // Platz TG ist das Kopfstück
+  const gLat = new Float64Array(NG);
+  const gLon = new Float64Array(NG);
+  const gCl = new Float64Array(NG);      // cos/sin von Breite und Länge (spart Rechnen)
+  const gSl = new Float64Array(NG);
+  const gCs = new Float64Array(NG);
+  const gSn = new Float64Array(NG);
   const gLife = new Float32Array(NG);
-  const gPrev = new Float32Array(NG * 3);
-  const gSegPos = new Float32Array(NG * TG * 2 * 3);
-  const gSegBirth = new Float32Array(NG * TG * 2).fill(-1e6);
-  const gSegSpeed = new Float32Array(NG * TG * 2);
-  const gSegB = new Float32Array(NG * TG * 2);
-  let gFrame = 0;
+  const gAge = new Float32Array(NG);
+  const gBr = new Float32Array(NG);      // aktuelle Helligkeit und Tempo
+  const gSp = new Float32Array(NG);
+  const gPrev = new Float32Array(NG * 3); // letzte feste Ecke mit ihrer Helligkeit und ihrem Tempo
+  const gPrevB = new Float32Array(NG);
+  const gPrevS = new Float32Array(NG);
+  const gSegPos = new Float32Array(NG * NSLOT * 2 * 3);
+  const gSegBirth = new Float32Array(NG * NSLOT * 2).fill(-1e6);
+  const gSegSpeed = new Float32Array(NG * NSLOT * 2);
+  const gSegB = new Float32Array(NG * NSLOT * 2);
+  let gC = 0;                            // Anzahl fester Stücke bisher (= Zeit in Stück-Einheiten)
+  let gAcc = 0;                          // Modellzeit seit dem letzten festen Stück
   let gSeed = 99;
   const grnd = () => (gSeed = (gSeed * 16807) % 2147483647) / 2147483647;
   const gR = 1 + H_GLOB;
+  function gPlace(i, lat, lon) {
+    gLat[i] = lat;
+    gLon[i] = lon;
+    gCl[i] = Math.cos(lat);
+    gSl[i] = Math.sin(lat);
+    gCs[i] = Math.cos(lon);
+    gSn[i] = Math.sin(lon);
+  }
   function gRespawn(i) {
-    gLat[i] = Math.asin(grnd() * 1.96 - 0.98);
-    gLon[i] = grnd() * 2 * Math.PI - Math.PI;
+    gPlace(i, Math.asin(grnd() * 1.96 - 0.98), grnd() * 2 * Math.PI - Math.PI);
     gLife[i] = (10 + grnd() * 30) * 3600;          // Lebenszeit in Modellzeit
-    const cl = Math.cos(gLat[i]);
-    gPrev[i * 3] = gR * cl * Math.cos(gLon[i]);
-    gPrev[i * 3 + 1] = gR * Math.sin(gLat[i]);
-    gPrev[i * 3 + 2] = -gR * cl * Math.sin(gLon[i]);
+    gAge[i] = 0;
+    gBr[i] = gPrevB[i] = 0;
+    gSp[i] = gPrevS[i] = 0;
+    gPrev[i * 3] = gR * gCl[i] * gCs[i];
+    gPrev[i * 3 + 1] = gR * gSl[i];
+    gPrev[i * 3 + 2] = -gR * gCl[i] * gSn[i];
   }
   for (let i = 0; i < NG; i += 1) { gRespawn(i); gLife[i] = grnd() * 40 * 3600; }
   const gGeo = new THREE.BufferGeometry();
@@ -514,24 +540,25 @@
   const globalLines = new THREE.LineSegments(gGeo, gMat);
   globalLines.frustumCulled = false;
   scene.add(globalLines);
-  // Ein Schritt der globalen Linien (h Sekunden Modellzeit). Im Sturmgebiet übernimmt die Strömung des Sturms:
+  // Die globalen Linien um h Sekunden Modellzeit weiterbewegen. Im Sturmgebiet übernimmt die Strömung des Sturms:
   // sein Windprofil (aus den Paketen) plus ein Sog nach innen, und die Linien wandern mit dem Sturm mit.
-  // Im Kern verschwinden sie (die Luft steigt auf): Der Sturm «schluckt» die Linien.
+  // Im Kern verschwinden sie (die Luft steigt auf): Der Sturm «schluckt» die Linien. Ab dem Tief sind sie im
+  // Sturmgebiet gedämpft, damit die Luftpakete des Sturms hervorstechen.
   const stormC = new THREE.Vector3();
   const MV = DRAW / RE;                  // Meter → Winkel im Bild (wie beim Sturm 3× vergrössert)
-  function gStep(h, t) {
+  function gAdvance(h, t) {
     const tau = stormTime(t);
-    const dev = t > T0 ? dpAt(tau) / DP_MAX : 0;
+    const born = t > T0;
+    const dev = born ? dpAt(tau) / DP_MAX : 0;
+    const focus = smooth(T0, T0 + 3 * 3600, t);
     stormC.copy(centerAt(t));
     const cx = stormC.x;
     const cy = stormC.y;
     const cz = stormC.z;
-    const COS_LIM = Math.cos((1.3 * R_OUT * DRAW) / RE);
+    const COS_LIM = Math.cos((1.5 * R_OUT * DRAW) / RE);
     // Zug des Sturms (echt, nicht vergrössert): nach Westen
     const uTr = -(TRACK_LON * DEG * RE * Math.cos(latOf(stormC))) / T_TOTAL;
     const capture = smooth(0.03, 0.35, dev);
-    const k = gFrame % TG;
-    const base = k * NG;
     for (let i = 0; i < NG; i += 1) {
       let lat = gLat[i];
       let lon = gLon[i];
@@ -539,19 +566,20 @@
       let u = sU;
       let v = sV;
       let bright = 1;
-      const cl = Math.cos(lat);
-      const sl = Math.sin(lat);
-      const sn = Math.sin(lon);
-      const cs = Math.cos(lon);
+      const cl = gCl[i];
+      const sl = gSl[i];
+      const sn = gSn[i];
+      const cs = gCs[i];
       const x = cl * cs;
       const y = sl;
       const z = -cl * sn;
       let absorbed = false;
-      if (capture > 0) {
+      if (born) {
         const cd = x * cx + y * cy + z * cz;
         if (cd > COS_LIM) {
           const ang = Math.acos(Math.min(1, cd));
           const rs = (ang * RE) / DRAW;            // Abstand in der Rechnung des Sturms (dort echte Grösse)
+          bright = 1 - 0.65 * focus * (1 - smooth(0.9 * R_OUT, 1.5 * R_OUT, rs));
           const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture;
           if (w > 0 && ang > 1e-6) {
             const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
@@ -578,7 +606,7 @@
             u = u * (1 - w) + us * w;
             v = v * (1 - w) + vs * w;
           }
-          bright = 1 - capture * (1 - smooth(0.18 * R_OUT, 0.45 * R_OUT, rs));
+          bright *= 1 - capture * (1 - smooth(0.18 * R_OUT, 0.45 * R_OUT, rs));
           if (capture > 0.3 && rs < 0.2 * R_OUT) absorbed = true;   // im Kern: Luft steigt auf
         }
       }
@@ -587,36 +615,42 @@
       if (lon > Math.PI) lon -= 2 * Math.PI;
       if (lon < -Math.PI) lon += 2 * Math.PI;
       gLife[i] -= h;
+      gAge[i] += h;
+      if (absorbed || gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRespawn(i); continue; }
+      gPlace(i, lat, lon);
+      // weich ein- und ausblenden über die Lebenszeit
+      gBr[i] = bright * Math.min(1, gLife[i] / (4 * 3600)) * Math.min(1, gAge[i] / (2 * 3600));
+      gSp[i] = Math.sqrt(u * u + v * v);
+    }
+  }
+  // Ein Stück von der letzten festen Ecke zur aktuellen Lage in Platz «slot» schreiben (Zeiten b0 → b1)
+  function gWrite(slot, b0, b1, fix) {
+    const base = slot * NG;
+    for (let i = 0; i < NG; i += 1) {
       const seg = base + i;
       const o = seg * 6;
-      if (absorbed || gLife[i] <= 0 || Math.abs(lat) > 1.45) {
-        gRespawn(i);
-        gSegPos[o] = gSegPos[o + 3] = gPrev[i * 3];
-        gSegPos[o + 1] = gSegPos[o + 4] = gPrev[i * 3 + 1];
-        gSegPos[o + 2] = gSegPos[o + 5] = gPrev[i * 3 + 2];
-        gSegB[seg * 2] = gSegB[seg * 2 + 1] = 0;
-      } else {
-        gLat[i] = lat;
-        gLon[i] = lon;
-        const c2 = Math.cos(lat);
-        const nx = gR * c2 * Math.cos(lon);
-        const ny = gR * Math.sin(lat);
-        const nz = -gR * c2 * Math.sin(lon);
-        gSegPos[o] = gPrev[i * 3];
-        gSegPos[o + 1] = gPrev[i * 3 + 1];
-        gSegPos[o + 2] = gPrev[i * 3 + 2];
-        gSegPos[o + 3] = nx;
-        gSegPos[o + 4] = ny;
-        gSegPos[o + 5] = nz;
+      const nx = gR * gCl[i] * gCs[i];
+      const ny = gR * gSl[i];
+      const nz = -gR * gCl[i] * gSn[i];
+      gSegPos[o] = gPrev[i * 3];
+      gSegPos[o + 1] = gPrev[i * 3 + 1];
+      gSegPos[o + 2] = gPrev[i * 3 + 2];
+      gSegPos[o + 3] = nx;
+      gSegPos[o + 4] = ny;
+      gSegPos[o + 5] = nz;
+      gSegBirth[seg * 2] = b0;
+      gSegBirth[seg * 2 + 1] = b1;
+      gSegB[seg * 2] = gPrevB[i];
+      gSegB[seg * 2 + 1] = gBr[i];
+      gSegSpeed[seg * 2] = gPrevS[i];
+      gSegSpeed[seg * 2 + 1] = gSp[i];
+      if (fix) {
         gPrev[i * 3] = nx;
         gPrev[i * 3 + 1] = ny;
         gPrev[i * 3 + 2] = nz;
-        // weich ein- und ausblenden über die Lebenszeit
-        const life = Math.min(1, gLife[i] / (4 * 3600));
-        gSegB[seg * 2] = gSegB[seg * 2 + 1] = bright * life;
+        gPrevB[i] = gBr[i];
+        gPrevS[i] = gSp[i];
       }
-      gSegBirth[seg * 2] = gSegBirth[seg * 2 + 1] = gFrame;
-      gSegSpeed[seg * 2] = gSegSpeed[seg * 2 + 1] = Math.sqrt(u * u + v * v);
     }
     const at = gGeo.attributes;
     at.position.addUpdateRange(base * 6, NG * 6);
@@ -624,25 +658,36 @@
     at.aSpeed.addUpdateRange(base * 2, NG * 2);
     at.aB.addUpdateRange(base * 2, NG * 2);
     at.position.needsUpdate = at.aBirth.needsUpdate = at.aSpeed.needsUpdate = at.aB.needsUpdate = true;
-    gMat.uniforms.uFrame.value = gFrame;
-    gFrame += 1;
   }
-  // pro Bild so viele Schritte, wie Modellzeit vergangen ist (bei Pause keine)
-  let gAcc = 0;
+  // festes Stück anhängen (alle 15 min Modellzeit)
+  function gCommit() {
+    gWrite(gC % TG, gC, gC + 1, true);
+    gC += 1;
+  }
+  // Modellzeit dtModel weiterrechnen, in Schritten bis zum nächsten festen Stück; dann das Kopfstück nachziehen
+  function gRun(dtModel, t, maxH) {
+    let rem = dtModel;
+    while (rem > 1e-6) {
+      const h = Math.min(rem, SEG_DT - gAcc, maxH);
+      gAdvance(h, t);
+      gAcc += h;
+      rem -= h;
+      if (gAcc >= SEG_DT - 1e-6) { gAcc = 0; gCommit(); }
+    }
+    gWrite(TG, gC, gC + gAcc / SEG_DT, false);
+    gMat.uniforms.uFrame.value = gC + gAcc / SEG_DT;
+  }
+  // in jedem Bild so viel, wie Modellzeit vergangen ist (bei Pause nichts)
   function advectGlobal(dtModel, t) {
     globalLines.visible = st.vis.global;
-    if (!st.vis.global) return;
+    if (!st.vis.global || dtModel <= 0) return;
     computeField(t);
-    gAcc += dtModel;
-    let n = 0;
-    while (gAcc >= SEG_DT && n < 6) { gAcc -= SEG_DT; gStep(SEG_DT, t); n += 1; }
-    if (n === 6) gAcc = 0;
+    gRun(Math.min(dtModel, 3 * SEG_DT), t, SEG_DT / 2);
   }
   // beim Öffnen und nach Änderungen: Schweife vorrechnen, damit sofort Linien zu sehen sind
   function prewarmGlobal(t) {
     computeField(t);
-    for (let k = 0; k < TG; k += 1) gStep(SEG_DT, t);
-    gAcc = 0;
+    gRun(TG * SEG_DT, t, SEG_DT);
   }
 
   // Sturm: alles in einem Rahmen auf der Erdoberfläche (x Ost, y Nord, z oben; Einheit = Erdradius),
@@ -709,17 +754,39 @@
   parts.frustumCulled = false;
   storm.add(parts);
 
-  // Schweife: pro Paket die letzten Schritte als Linienstücke, nach hinten dunkler (additiv = leuchtend)
+  // Schweife: pro Paket ein leuchtendes Band (Dreiecksstreifen) aus der aktuellen Lage und den letzten
+  // Rechenschritten; vorne breit, nach hinten schmaler und dunkler (additiv = leuchtend). Breiter als die
+  // globalen Linien, damit die Luft, die ins Tief strömt, hervorsticht.
+  const TV = TRAIL;                      // Punkte pro Band: aktuelle Lage plus TRAIL − 1 frühere
+  const TW = 0.0017;                     // halbe Breite vorne (Erdradien)
   const trailGeo = new THREE.BufferGeometry();
-  const trailPos = new Float32Array(NP * TRAIL * 2 * 3);
-  const trailCol = new Float32Array(NP * TRAIL * 2 * 3);
+  const trailPos = new Float32Array(NP * TV * 2 * 3);
+  const trailCol = new Float32Array(NP * TV * 2 * 3);
   trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
   trailGeo.setAttribute("color", new THREE.BufferAttribute(trailCol, 3));
-  const trails = new THREE.LineSegments(trailGeo, new THREE.LineBasicMaterial({
-    vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
+  (() => {
+    const idx = new Uint32Array(NP * (TV - 1) * 6);
+    let o = 0;
+    for (let i = 0; i < NP; i += 1) {
+      for (let j = 0; j < TV - 1; j += 1) {
+        const a = (i * TV + j) * 2;
+        idx[o] = a; idx[o + 1] = a + 1; idx[o + 2] = a + 2;
+        idx[o + 3] = a + 1; idx[o + 4] = a + 3; idx[o + 5] = a + 2;
+        o += 6;
+      }
+    }
+    trailGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+  })();
+  const trails = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({
+    vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
   }));
   trails.frustumCulled = false;
   storm.add(trails);
+  const ptX = new Float32Array(TV);
+  const ptY = new Float32Array(TV);
+  const ptS = new Float32Array(TV);
+  // ruhende Pakete unsichtbar: So wächst der Sturm aus der Strömung heraus (keine stehende Scheibe)
+  const moving = s => smooth(0.6, 5, s);
 
   // Trajektorien: ganze Bahn ausgewählter Pakete als feine Linie (laufende und zuletzt abgeschlossene)
   const MAXPTS = NSTEP + 2;
@@ -935,7 +1002,7 @@
     const fade = 1 - smooth(58 * 3600, 70 * 3600, tau);
     tiefLabel.visible = born && fade > 0;
     if (tiefLabel.visible) {
-      const hgt = 0.13 * Math.max(0.001, pop);
+      const hgt = 0.06 * Math.max(0.001, pop);
       const img = tiefLabel.material.map.image;
       tiefLabel.scale.set((hgt * img.width) / 128, hgt, 1);
       tiefLabel.material.opacity = fade;
@@ -1255,7 +1322,8 @@
     const f = fAt(t);
     const turn = Math.abs(f) < 1e-5 ? "keine Drehung" : f > 0 ? "gegen den Uhrzeigersinn" : "im Uhrzeigersinn";
     const m = '<span class="cor-dim">';
-    el.innerHTML = `Zeit ${fmtTime(t)} ${m}· ${phase}</span><br>`
+    const slow = playing && slowW(t) > 0.5 ? " · Zeitlupe" : "";
+    el.innerHTML = `Zeit ${fmtTime(t)} ${m}· ${phase}${slow}</span><br>`
       + `Kerndruck ${Math.round(P_ENV - dpAt(stormTime(t)) / 100)} hPa<br>`
       + `Max. Wind ${t > T0 ? `${Math.round(vmax * 3.6)} km/h` : "–"}<br>`
       + `Breite ${Math.abs(lat).toFixed(1)}° ${lat > 0.05 ? "N" : lat < -0.05 ? "S" : ""} ${m}· f = 2Ω·sin φ = ${(f * 1e5).toFixed(2)}·10⁻⁵ /s</span><br>`
@@ -1296,24 +1364,34 @@
         partPos[i * 3] = x;
         partPos[i * 3 + 1] = y;
         partPos[i * 3 + 2] = lz(x, y, H_PART);
-        // weicher Rand; ruhende Pakete unsichtbar, so wächst der Sturm aus der Strömung heraus
-        const edge = (1 - smooth(0.4 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y))) * fin;
-        speedColor(sp[i], partCol, i * 3, edge * smooth(1.5, 8, sp[i]));
-        // Schweif: von alt nach neu, dann zum aktuellen Punkt
-        let lx = x;
-        let ly = y;
-        for (let k = 0; k < TRAIL; k += 1) {
-          const idx = i * TRAIL + ((head - k + TRAIL) % TRAIL);
-          const X = trX[idx] * U;
-          const Y = trY[idx] * U;
-          const b = (1 - k / TRAIL) ** 1.6 * edge * smooth(1.5, 8, trS[idx]);
-          trailPos[o] = lx; trailPos[o + 1] = ly; trailPos[o + 2] = lz(lx, ly, H_PART);
-          speedColor(trS[idx], trailCol, o, b * 0.9);
-          trailPos[o + 3] = X; trailPos[o + 4] = Y; trailPos[o + 5] = lz(X, Y, H_PART);
-          speedColor(trS[idx], trailCol, o + 3, b * 0.75);
+        // nur ganz am Rand des Einzugsgebiets ausblenden: So sieht man die Luft von weit her kommen
+        const edge = (1 - smooth(0.8 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y))) * fin;
+        speedColor(sp[i], partCol, i * 3, edge * moving(sp[i]));
+        // Band: aktuelle Lage, dann die früheren Schritte (der neueste Schritt liegt schon vor der Lage)
+        ptX[0] = x; ptY[0] = y; ptS[0] = sp[i];
+        for (let m = 1; m < TV; m += 1) {
+          const idx = i * TRAIL + ((head - m + TRAIL) % TRAIL);
+          ptX[m] = trX[idx] * U;
+          ptY[m] = trY[idx] * U;
+          ptS[m] = trS[idx];
+        }
+        for (let j = 0; j < TV; j += 1) {
+          // Querrichtung aus den Nachbarpunkten; Alter in Schritten (stetig, damit nichts flackert)
+          const jp = j > 0 ? j - 1 : 0;
+          const jn = j < TV - 1 ? j + 1 : TV - 1;
+          const tx = ptX[jp] - ptX[jn];
+          const ty = ptY[jp] - ptY[jn];
+          const L = Math.sqrt(tx * tx + ty * ty);
+          const fa = Math.max(0, 1 - (j === 0 ? 0 : j - 1 + frac) / (TV - 1));
+          const w = L > 1e-12 ? (TW * (0.3 + 0.7 * fa)) / L : 0;
+          const X = ptX[j];
+          const Y = ptY[j];
+          const Z = lz(X, Y, H_PART);
+          trailPos[o] = X - ty * w; trailPos[o + 1] = Y + tx * w; trailPos[o + 2] = Z;
+          trailPos[o + 3] = X + ty * w; trailPos[o + 4] = Y - tx * w; trailPos[o + 5] = Z;
+          speedColor(ptS[j], trailCol, o, fa ** 1.6 * edge * moving(ptS[j]));
+          trailCol[o + 3] = trailCol[o]; trailCol[o + 4] = trailCol[o + 1]; trailCol[o + 5] = trailCol[o + 2];
           o += 6;
-          lx = X;
-          ly = Y;
         }
       }
       partGeo.attributes.position.needsUpdate = true;
@@ -1379,9 +1457,12 @@
     let dtModel = 0;
     if (playing) {
       const before = tPlay;
-      tPlay = Math.min(T_TOTAL, tPlay + (dt * st.speed * T_TOTAL) / PLAY_SECONDS);
+      tPlay = Math.min(T_TOTAL, tPlay + dt * st.speed * rateAt(tPlay));
       dtModel = tPlay - before;
       if (tPlay >= T_TOTAL) setPlay(false);
+      // kurz bevor das Tief entsteht, fliegt die Kamera von selbst darüber (wie nach einem Klick auf den Sturm)
+      const AUTO = T0 - 3600;
+      if (!follow && before < AUTO && tPlay >= AUTO) hoverStorm();
       simulateTo(stormTime(tPlay));
     }
     if (needWarm) { needWarm = false; prewarmGlobal(tPlay); }
