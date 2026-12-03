@@ -34,7 +34,7 @@
   const RING = [1.6, 2.3];       // Ziel (grün, liegt oben)
   const RING_LAND = [1.9, 2.6];  // Aufschlagpunkt (orange): etwas grösser, damit er unter dem Ziel als Rand sichtbar bleibt
   const AZN = { 0: "Nord", 45: "Nordost", 90: "Ost", 135: "Südost", 180: "Süd", 225: "Südwest", 270: "West", 315: "Nordwest" };
-  const CHASE_YAW = (-25 * Math.PI) / 180;   // 3rd POV beim Start: Blick 25° links der Schussrichtung (bei Nord 335°)
+  const CHASE_YAW = (-25 * Math.PI) / 180;   // 3rd POV beim Start: Blick 25° links der Flugrichtung (bei Nord 335°)
   const VIEW_SECONDS = 0.9;                   // Dauer des weichen Wechsels zwischen 1st und 3rd POV
   const PMIN = (-55 * Math.PI) / 180;
   const PMAX = (85 * Math.PI) / 180;
@@ -420,7 +420,7 @@
   let gDist = 6.2;
 
   // ---------- Seite «Aus dem Weltraum»: Erde von aussen, echte Distanzen ----------
-  // Geplant: Grosskreis vom Abschussort in Schussrichtung bis zum Ziel.
+  // Geplant: Grosskreis vom Abschussort in Flugrichtung bis zum Ziel.
   // Tatsächlich: gleiche Geschwindigkeit, aber die Flugrichtung dreht laufend um 2Ω·sin φ (waagrechter Anteil der
   // Corioliskraft), φ = Breite unter dem Flugzeug. Nordhalbkugel nach rechts, Südhalbkugel nach links.
   // Für kurze Distanzen ist das genau das Modell der Seite «Auf der Erde».
@@ -1447,7 +1447,7 @@
     drawSpaceMap(x, at);
     els.tmO.textContent = fmtTime(t);
   }
-  // Mini-Karte um den Abschussort: Abstand und Richtung wie vom Abschussort aus gesehen, Schussrichtung oben
+  // Mini-Karte um den Abschussort: Abstand und Richtung wie vom Abschussort aus gesehen, Flugrichtung oben
   function drawSpaceMap(x, at) {
     const cv = els.mm;
     const S = cv.width;
