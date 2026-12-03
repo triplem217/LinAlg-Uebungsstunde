@@ -60,7 +60,7 @@
   const defaults = () => ({
     page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, mm: false, target: false,
-      omega: true, vel: true, acc: true },   // die letzten drei: Seite «Aus dem Weltraum»
+      omega: true, vel: true, acc: true, shud: true },   // die letzten vier: Seite «Aus dem Weltraum»
     space: { dist: 6000, scale: 1 },            // Weltraum-Seite: Flugweite in km, Skalierung der Erddrehung
     globe: { scale: 3600, axis: true, basis: true, grid: true }
   });
@@ -506,6 +506,13 @@
   const vLabel = txt("v", "#F0997B", 0.15);
   const fLabel = txt("F", "#C3A6FF", 0.15);
   sSpin.add(projBall, vArrow, fArrow, vLabel, fLabel);
+  // Aufschlag: Der Punkt «ploppt» am Ende in einen orangen Ring, so gross wie der grüne Zielring
+  const POP_MS = 450;
+  const sLandRing = flatMark(new THREE.RingGeometry(0.014, 0.022, 32), COL.coral, new THREE.Vector3(), Y);
+  sLandRing.material.transparent = true;
+  sLandRing.visible = false;
+  sSpin.add(sLandRing);
+  let landedAt = null;                      // Zeitpunkt des Aufschlags (für die Animation), null = noch unterwegs
   let sp = null;                            // Abschussort P mit Nord N und Ost E (erdfest)
   let sim = null;                           // berechnete Bahn
   let trackDashes = [];
@@ -568,6 +575,10 @@
     const goal = planned[SN].clone().multiplyScalar(1.004);
     sDyn.add(flatMark(new THREE.RingGeometry(0.014, 0.022, 32), COL.teal, goal, goal.clone().normalize()));
     sDyn.add(flatMark(new THREE.CircleGeometry(0.014, 24), 0xd3d1c7, sp.P.clone().multiplyScalar(1.004), sp.P));
+    // Aufschlagring: knapp über dem Zielring, damit er ihn verdeckt, wenn beide am selben Ort liegen
+    const land = pos[SN].clone().normalize();
+    sLandRing.position.copy(land).multiplyScalar(1.0045);
+    sLandRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), land);
   }
   let sYawOff = 0;
   let sPitchOff = 0;
@@ -1117,7 +1128,7 @@
     stars.visible = state.vis.stars;
     const globe = state.page === "globe";
     const space = state.page === "space";
-    els.hud.hidden = state.page !== "example" || !state.vis.hud;
+    els.hud.hidden = !((state.page === "example" && state.vis.hud) || (state.page === "space" && state.vis.shud));
     els.mm.hidden = globe || (!space && !state.vis.mm);   // im Weltraum immer da
     omegaGroup.visible = state.vis.omega;
     gStars.visible = state.vis.stars;
@@ -1409,6 +1420,34 @@
     R.render(gScene, gCam);
   }
 
+  // Live-Anzeige im Weltraum: Zahlen der gezeigten Bahn. Ist die Erddrehung skaliert (×k), ist auch die Ablenkung
+  // etwa k-mal grösser als in Wirklichkeit; dann steht der echte Wert daneben.
+  const fmtKm = m => {
+    const km = Math.abs(m) / 1000;
+    return km < 10 ? `${nf(km, km < 1 ? 2 : 1)} km` : `${Math.round(km).toLocaleString("de-CH")} km`;
+  };
+  function spaceHud(t, at, i, f) {
+    if (!state.vis.shud) return;
+    const m = '<span class="cor-dim">';
+    const k = sim.k;
+    const flown = tau * sim.D;
+    // geplanter Punkt zur gleichen Zeit und Flugrichtung dort
+    const plan = sim.planned[i].clone().lerp(sim.planned[i + 1], f).normalize();
+    const head = sim.planned[i + 1].clone().sub(sim.planned[i]).normalize();
+    const off = RE * Math.acos(K.clamp(plan.dot(at), -1, 1));
+    const side = at.clone().sub(plan).dot(head.clone().cross(plan));
+    const lr = off < 1 ? "" : side > 0 ? " rechts" : " links";
+    const lat = (Math.asin(K.clamp(at.y, -1, 1)) * 180) / Math.PI;
+    const rot = OM * t;
+    let html = `Zeit ${fmtTime(t)} / ${fmtTime(sim.T)}<br>`
+      + `Geflogen ${fmtKm(flown)} / ${fmtKm(sim.D)}<br>`
+      + `Breite ${nf(Math.abs(lat), 1)}° ${lat >= 0 ? "N" : "S"}<br>`
+      + `Erddrehung ${fmtDeg(rot)}${k > 1 ? ` ${m}· im Bild ${fmtDeg(rot * k)}</span>` : ""}<br>`
+      + `Ablenkung ${fmtKm(off)}${lr}${k > 1 ? ` ${m}· echt etwa ${fmtKm(off / k)}</span>` : ""}`;
+    if (tau >= 1) html += `<br><span style="color:#F0997B">Distanz zum Ziel ${fmtKm(off)}</span>`;
+    els.hud.innerHTML = html;
+  }
+
   const vTmp = new THREE.Vector3();
   const fmtTime = t => (t < 100 ? `${nf(t, t < 10 ? 2 : 0)} s` : `${Math.floor(t / 60)} min ${String(Math.floor(t % 60)).padStart(2, "0")} s`);
   function drawSpace() {
@@ -1424,7 +1463,19 @@
     const pAt = at.clone().multiplyScalar(1.012);
     const flying = tau < 1;
     projBall.position.copy(pAt);
-    projBall.visible = flying;
+    // Beim Aufschlag: Punkt schrumpft weg, der Ring springt auf (kurz grösser, dann auf Zielring-Grösse)
+    if (flying) landedAt = null;
+    else if (landedAt === null) landedAt = performance.now();
+    const pop = flying ? 0 : Math.min(1, (performance.now() - landedAt) / POP_MS);
+    projBall.visible = pop < 0.45;
+    projBall.scale.setScalar(1 - pop / 0.45);
+    sLandRing.visible = !flying;
+    if (!flying) {
+      const c1 = 2.2;
+      const back = 1 + (c1 + 1) * (pop - 1) ** 3 + c1 * (pop - 1) ** 2;   // «easeOutBack»: schiesst kurz über 1 hinaus
+      sLandRing.scale.setScalar(Math.max(0.001, back));
+      sLandRing.material.opacity = Math.min(1, pop * 3);
+    }
     // Geschwindigkeit v (relativ zur Erde) und Corioliskraft F = −2m·Ω×v (nur die Richtung, Ω entlang +y)
     const F = vTmp.crossVectors(v, Y);
     vArrow.visible = vLabel.visible = state.vis.vel && flying;
@@ -1445,6 +1496,7 @@
     sStars.position.copy(sCam.position);
     R.render(sScene, sCam);
     drawSpaceMap(x, at);
+    spaceHud(t, at, i, f);
     els.tmO.textContent = fmtTime(t);
   }
   // Mini-Karte um den Abschussort: Abstand und Richtung wie vom Abschussort aus gesehen, Flugrichtung oben
