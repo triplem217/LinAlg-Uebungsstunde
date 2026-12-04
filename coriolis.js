@@ -57,10 +57,12 @@
 
   // ---------- Zustand ----------
   // Beim Öffnen sind nur Sternenhimmel und Flugzeugkompass an; die Anzeigen werden darum nicht gespeichert.
+  // «Auf der Erde» startet immer mit 200 km, 8° Breite, Richtung Norden (wird nicht gespeichert).
+  // «Weltraum: Flug» zeigt beim Öffnen nur Live-Anzeigen, Drehvektor Ω und Geschwindigkeit v.
   const defaults = () => ({
-    page: "globe", dist: 30, scale: 100, lat: 47, az: 0, view: "chase",
+    page: "globe", dist: 200, scale: 100, lat: 8, az: 0, view: "chase",
     vis: { hud: false, earthCompass: false, compass: true, stars: true, target: false,
-      omega: true, vel: true, acc: true, shud: true, sspeed: true, scarry: true, sground: true },   // ab omega: Seite «Weltraum: Flug»
+      omega: true, vel: true, acc: false, shud: true, sspeed: false, scarry: false, sground: false },   // ab omega: Seite «Weltraum: Flug»
     // Weltraum-Seite: eigene Breite, Flugrichtung und Flugweite (km), Zeitraffer. Wird nicht gespeichert:
     // Beim Laden der Seite startet sie immer am Äquator, Richtung Norden, 5200 km, in Echtzeit.
     space: { dist: 5200, lat: 0, az: 0, speed: 1 },
@@ -70,10 +72,7 @@
   (() => {
     const s = saved.load();
     if (!s) return;
-    state.dist = Math.round(K.num(s.dist, 5, 300, state.dist));
     state.scale = nearest(SCALE_EXAMPLE, K.num(s.scale, 1, 100, state.scale));
-    state.lat = Math.round(K.num(s.lat, -90, 90, state.lat));
-    state.az = Math.round(K.num(s.az, 0, 355, state.az) / 5) * 5;
     state.page = K.oneOf(s.page, ["globe", "space", "example", "hurricane"], state.page);
     if (s.globe) {
       state.globe.scale = nearest(SCALE_GLOBE, K.num(s.globe.scale, 1, 10000, state.globe.scale));
@@ -81,7 +80,7 @@
     }
   })();
   const persist = () => {
-    const { vis, view, space, ...rest } = state;   // Anzeigen, Perspektive und Weltraum-Seite starten immer gleich
+    const { vis, view, space, dist, lat, az, ...rest } = state;   // Anzeigen, Perspektive, Flug und Weltraum-Seite starten immer gleich
     saved.save(rest);
   };
 
@@ -1456,7 +1455,7 @@
     if (tau >= 1) {
       const goal = sim.planned[SN];
       const miss = RE * Math.acos(K.clamp(goal.dot(sim.pos[SN].clone().normalize()), -1, 1));
-      html += `<br><span style="color:#F0997B">Distanz zum Ziel ${fmtKm(miss)}</span>`;
+      html += `<br><span style="color:#F0997B">Abweichung: ${fmtKm(miss)}</span>`;
     }
     els.hud.innerHTML = html;
   }

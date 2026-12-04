@@ -1942,7 +1942,7 @@
               <button class="primary-btn" id="cor-play" type="button" aria-label="Abspielen" title="Abspielen"></button>
               <label class="application-range"><div>Zeit <output id="cor-tmO">0 s</output></div><input id="cor-tm" type="range" min="0" max="1000" step="1" value="0"></label>
             </div>
-            <label class="application-range" data-cor-page-content="example"><div>Flugweite <output id="cor-distO"></output></div><input id="cor-dist" type="range" min="5" max="300" step="1" value="30"></label>
+            <label class="application-range" data-cor-page-content="example"><div>Flugweite <output id="cor-distO"></output></div><input id="cor-dist" type="range" min="5" max="300" step="1" value="200"></label>
             <label class="application-range" data-cor-page-content="space"><div>Flugweite <output id="cor-sdistO">5'200 km</output></div><input id="cor-sdist" type="range" min="2000" max="10000" step="100" value="5200"></label>
             <label class="application-range" data-cor-page-content="space"><div>Zeitraffer <output id="cor-sspeedO">Echtzeit</output></div><input id="cor-sspeed" type="range" min="0" max="7" step="1" value="0"></label>
           </section>
@@ -1951,7 +1951,7 @@
             <h3>Erde</h3>
             <div class="application-range cor-rate"><div>Erdrotation <output>1/240 °/s</output></div></div>
             <label class="application-range" data-cor-page-content="example"><div>Skalierung <output id="cor-scaleO">×100</output></div><input id="cor-scale" type="range" min="0" max="8" step="1" value="8"></label>
-            <label class="application-range"><div>Breitengrad <output id="cor-latO"></output></div><input id="cor-lat" type="range" min="-90" max="90" step="1" value="47"></label>
+            <label class="application-range"><div>Breitengrad <output id="cor-latO"></output></div><input id="cor-lat" type="range" min="-90" max="90" step="1" value="8"></label>
             <label class="application-range"><div>Flugrichtung <output id="cor-azO"></output></div><input id="cor-az" type="range" min="0" max="355" step="5" value="0"></label>
           </section>
 
@@ -1980,10 +1980,10 @@
               <label class="checkbox-line" for="cor-s-hud">Live-Anzeigen<input id="cor-s-hud" data-cor-t="shud" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-s-omega">Drehvektor Ω<input id="cor-s-omega" data-cor-t="omega" type="checkbox" checked></label>
               <label class="checkbox-line" for="cor-s-vel">Geschwindigkeit v<input id="cor-s-vel" data-cor-t="vel" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-acc">Corioliskraft F<input id="cor-s-acc" data-cor-t="acc" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-speed">Tempo der Breitenkreise<input id="cor-s-speed" data-cor-t="sspeed" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-carry">Mitgenommenes Tempo<input id="cor-s-carry" data-cor-t="scarry" type="checkbox" checked></label>
-              <label class="checkbox-line" for="cor-s-ground">Lokales Tempo<input id="cor-s-ground" data-cor-t="sground" type="checkbox" checked></label>
+              <label class="checkbox-line" for="cor-s-acc">Corioliskraft F<input id="cor-s-acc" data-cor-t="acc" type="checkbox"></label>
+              <label class="checkbox-line" for="cor-s-speed">Tempo der Breitenkreise<input id="cor-s-speed" data-cor-t="sspeed" type="checkbox"></label>
+              <label class="checkbox-line" for="cor-s-carry">Mitgenommenes Tempo<input id="cor-s-carry" data-cor-t="scarry" type="checkbox"></label>
+              <label class="checkbox-line" for="cor-s-ground">Lokales Tempo<input id="cor-s-ground" data-cor-t="sground" type="checkbox"></label>
             </div>
           </section>
           </div>
@@ -2077,8 +2077,8 @@
   <script src="./linlab-kit.js?v=2026-11-19-1"></script>
   <script src="./fourier.js?v=2026-11-26-9"></script>
   <script src="./vendor/coastline/ne-110m-coastline.js"></script>
-  <script src="./coriolis.js?v=2026-12-03-16"></script>
-  <script src="./hurricane.js?v=2026-12-04-3"></script>
+  <script src="./coriolis.js?v=2026-12-04-1"></script>
+  <script src="./hurricane.js?v=2026-12-04-5"></script>
   <script>
   (() => {
     "use strict";

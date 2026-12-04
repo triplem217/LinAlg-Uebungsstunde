@@ -29,17 +29,17 @@
   const HOURS = 72;
   const DT = 180;                       // Rechenschritt in s
   const NSTEP = (HOURS * 3600) / DT;
-  const DP_MAX = 7000;                  // Druckabfall im Zentrum: 70 hPa
+  const DP_MAX = 8000;                  // Druckabfall im Zentrum: 80 hPa
   const P_ENV = 1010;                   // Umgebungsdruck in hPa
-  const RM = 45e3;                      // Radius des stärksten Windes
+  const RM = 60e3;                      // Radius des stärksten Windes (grosser Kern: keine engen Umläufe)
   const RHO = 1.15;
   const KL = 5e-6;                      // lineare Reibung (1/s)
-  const KQ = 3e-8;                      // quadratische Reibung (1/m)
+  const KQ = 1e-6;                      // quadratische Reibung am Boden (1/m): bremst Pendeln, Luft spiralt hinein
   const R_OUT = 900e3;                  // Gebiet
   const R_SPAWN = [600e3, 900e3];       // hier strömt neue Luft ein
-  const R_EYE = 25e3;
-  const R_SINK = 70e3;                  // Augenwand: hier steigt Luft auf
-  const SINK_RATE = 1 / (2 * 3600);
+  const R_EYE = 40e3;
+  const R_SINK = 100e3;                 // Augenwand: hier steigt Luft auf
+  const SINK_RATE = 1 / 3600;
   const NP = 3200;                      // Luftpakete
   const NT = 40;                        // davon mit ganzer Bahn (Trajektorien)
   const TRAIL = 30;                     // Schweif: so viele Rechenschritte (1.5 h)
@@ -449,7 +449,6 @@
   const SEG_DT = 900;                    // ein festes Stück pro 15 min Modellzeit
   const H_GLOB = 0.0042;
   const NSLOT = TG + 1;                  // Platz TG ist das Kopfstück
-  const WIPE = (2 * 3600) / SEG_DT;      // so lange (in Stück-Einheiten) wird eine Linie in den Sturm gewischt
   const CUT_W = 128;                     // Breite der Tabelle mit den Schnittzeiten (eine Zeile pro 128 Pakete)
   const CUT_H = Math.ceil(NG / CUT_W);
   const gLat = new Float64Array(NG);
@@ -465,16 +464,12 @@
   const gPrev = new Float32Array(NG * 3); // letzte feste Ecke mit ihrer Helligkeit und ihrem Tempo
   const gPrevB = new Float32Array(NG);
   const gPrevS = new Float32Array(NG);
-  // Einwischen in den Sturm: Zeit, ab der die Linie hineingewischt wird (−1 = nicht), und pro Paket die Zeit, vor
-  // der seine Ecken unsichtbar sind (der Grafikchip liest sie aus einer kleinen Tabelle)
-  // Dazu die Deckkraft der ganzen Linie: Sie blendet kurz vor dem Sturmrand weich aus (Tabelle: Schnitt, Deckkraft).
-  const gWipe = new Float32Array(NG).fill(-1);
-  const gCut0 = new Float32Array(NG).fill(-1e9);
-  const gFade = new Float32Array(NG).fill(1);
-  const gFadeC = new Float32Array(NG);
-  const gCut = new Float32Array(CUT_W * CUT_H * 2);
-  for (let i = 0; i < CUT_W * CUT_H; i += 1) { gCut[i * 2] = -1e9; gCut[i * 2 + 1] = 1; }
-  const cutTex = new THREE.DataTexture(gCut, CUT_W, CUT_H, THREE.RGFormat, THREE.FloatType);
+  // Im Sturm: Zeit, zu der das Paket hineingeflogen ist (−1 = draussen), und pro Paket die Zeit, vor der seine
+  // Ecken unsichtbar sind (versteckt den alten Schweif nach dem Neustart; der Grafikchip liest sie aus einer Tabelle)
+  const gIn = new Float32Array(NG).fill(-1);
+  const gCut = new Float32Array(CUT_W * CUT_H).fill(-1e9);
+  let cutDirty = false;
+  const cutTex = new THREE.DataTexture(gCut, CUT_W, CUT_H, THREE.RedFormat, THREE.FloatType);
   cutTex.minFilter = cutTex.magFilter = THREE.NearestFilter;
   cutTex.needsUpdate = true;
   const gSegPos = new Float32Array(NG * NSLOT * 2 * 3);
@@ -515,7 +510,10 @@
   gGeo.setAttribute("aIdx", new THREE.BufferAttribute(gSegIdx, 1));
   ["position", "aBirth", "aSpeed", "aB"].forEach(n => gGeo.attributes[n].setUsage(THREE.DynamicDrawUsage));
   const gMat = new THREE.ShaderMaterial({
-    uniforms: { uFrame: { value: 0 }, uTG: { value: TG }, uCut: { value: cutTex } },
+    uniforms: {
+      uFrame: { value: 0 }, uTG: { value: TG }, uCut: { value: cutTex },
+      uStorm: { value: new THREE.Vector3(1, 0, 0) }, uClip: { value: new THREE.Vector2(2, 3) }
+    },
     vertexShader: `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -528,6 +526,7 @@
       uniform sampler2D uCut;
       varying vec3 vCol;
       varying float vA;
+      varying vec3 vW;
       vec3 ramp(float s) {
         vec3 c0 = vec3(0.20, 0.40, 0.80);
         vec3 c1 = vec3(0.28, 0.76, 0.92);
@@ -540,10 +539,11 @@
       void main() {
         float age = uFrame - aBirth;
         float a = clamp(1.0 - age / uTG, 0.0, 1.0);
-        // Einwischen: Ecken vor der Schnittzeit des Pakets sind weg (weicher Übergang über ein Stück)
+        // Ecken vor der Schnittzeit des Pakets sind weg (alter Schweif nach dem Neustart)
         int id = int(aIdx + 0.5);
-        vec2 cf = texelFetch(uCut, ivec2(id % ${CUT_W}, id / ${CUT_W}), 0).rg;
-        float wipe = clamp(aBirth - cf.x, 0.0, 1.0) * cf.y;
+        float cut = texelFetch(uCut, ivec2(id % ${CUT_W}, id / ${CUT_W}), 0).r;
+        float wipe = clamp(aBirth - cut, 0.0, 1.0);
+        vW = position;
         // zum Rand der Kugel hin ausblenden (dort stapeln sich die Linien sonst zu einem hellen Saum)
         float facing = dot(normalize(position), normalize(cameraPosition - position));
         vA = pow(a, 1.3) * aB * wipe * smoothstep(0.0, 0.35, facing);
@@ -555,9 +555,15 @@
       #include <logdepthbuf_pars_fragment>
       varying vec3 vCol;
       varying float vA;
+      varying vec3 vW;
+      uniform vec3 uStorm;
+      uniform vec2 uClip;
       void main() {
         #include <logdepthbuf_fragment>
-        gl_FragColor = vec4(vCol * vA * 1.25, 1.0);
+        // Wipe am Rand des Sturms: was drinnen liegt, ist weg (weicher Rand); fliesst eine Linie hinein,
+        // verschwindet sie Stück für Stück am Rand
+        float vis = 1.0 - smoothstep(uClip.x, uClip.y, dot(normalize(vW), uStorm));
+        gl_FragColor = vec4(vCol * vA * vis * 1.25, 1.0);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
@@ -565,22 +571,24 @@
   globalLines.frustumCulled = false;
   scene.add(globalLines);
   // Die globalen Linien um h Sekunden Modellzeit weiterbewegen (u = Zeit danach in Stück-Einheiten).
-  // Um den Sturm herum biegen sie sanft zu ihm hin (ein Teil seines Windprofils und ein leichter Sog). Erreicht ein
-  // Paket den Rand des Sturms, bleibt sein Kopf dort stehen und die Linie wird von hinten her hineingewischt;
-  // dabei blendet sie weich aus (schon kurz vor dem Rand beginnend). Drinnen übernehmen die Luftpakete des Sturms. Der Rand ist dort, wo die Luft des Sturms sichtbar strömt (mehr als
-  // 3 m/s im Windprofil), er wächst also mit dem Tief von der Mitte nach aussen.
+  // Um den Sturm herum biegen sie sanft zu ihm hin (ein Teil seines Windprofils und ein leichter Sog). Am Rand des
+  // Sturms werden sie wie bei einem Wipe weggeschnitten: Eine Linie fliesst mit ihrem Tempo hinein und verschwindet
+  // dabei Stück für Stück, bis auch ihr Ende drin ist (dann startet das Paket anderswo neu). Drinnen übernehmen die
+  // Luftpakete des Sturms. Der Rand ist dort, wo die Luft des Sturms sichtbar strömt (mehr als 3 m/s im Windprofil),
+  // er wächst also mit dem Tief von der Mitte nach aussen.
   const stormC = new THREE.Vector3();
   const MV = DRAW / RE;                  // Meter → Winkel im Bild (wie beim Sturm 3× vergrössert)
   const R_WIPE = 0.85 * R_OUT;
-  const FADE_D = 0.15 * R_OUT;           // so weit vor dem Rand beginnt das Ausblenden
-  const FADE_OUT = 3600;                 // höchstens so schnell (Modellzeit) blendet eine Linie aus …
-  const FADE_IN = 2 * 3600;              // … bzw. wieder ein
-  // neu starten; war die Linie gerade am Ausblenden, wird ihr alter Schweif ganz versteckt
-  function gRenew(i, u) {
-    if (gFade[i] < 0.999) gCut0[i] = u + 0.2;
+  const R_SOFT = 0.05 * R_OUT;           // Breite des weichen Rands
+  const PUSH = 10;                       // drinnen zusätzlich nach innen (m/s), damit die Linie ganz hineinfliesst
+  let rwS = 0;                           // Rand des Sturms (geglättet, echte Grösse)
+  let rwReset = true;
+  // neu starten, nachdem das Paket im Sturm verschwunden ist: alten Schweif (drinnen) ganz verstecken
+  function gRenewInside(i, u) {
+    gCut[i] = u + 0.2;
+    cutDirty = true;
     gRespawn(i);
-    gWipe[i] = -1;
-    gFade[i] = 1;
+    gIn[i] = -1;
   }
   function gAdvance(h, t, u) {
     const tau = stormTime(t);
@@ -590,7 +598,9 @@
     for (let b = NPB - 1; b >= 0; b -= 1) {
       if (profT[b] * profT[b] + profR[b] * profR[b] > 9) { rv = ((b + 1) / NPB) * R_OUT; break; }
     }
-    const rw = born ? Math.min(R_WIPE, rv) * fadeIn(t) : 0;
+    const rwT = born ? Math.min(R_WIPE, rv) * fadeIn(t) : 0;
+    if (rwReset) { rwS = rwT; rwReset = false; } else rwS += (rwT - rwS) * Math.min(1, h / 3600);
+    const rw = rwS;
     stormC.copy(centerAt(t));
     const cx = stormC.x;
     const cy = stormC.y;
@@ -600,13 +610,9 @@
     const uTr = -(TRACK_LON * DEG * RE * Math.cos(latOf(stormC))) / T_TOTAL;
     const capture = smooth(0.03, 0.35, dev);
     for (let i = 0; i < NG; i += 1) {
-      if (gWipe[i] >= 0) {
-        // wird gerade hineingewischt: Kopf bleibt stehen, die Linie blendet bis zum Schluss ganz aus; danach anderswo neu
-        const pw = (u - gWipe[i]) / WIPE;
-        if (pw >= 1) { gFade[i] = 0; gRenew(i, u); continue; }
-        gFade[i] = gFadeC[i] * (1 - smooth(0, 1, pw));
-        continue;
-      }
+      const inside = gIn[i] >= 0;
+      // ganz hineingeflossen (auch das Ende des Schweifs ist drin): anderswo neu
+      if (inside && u - gIn[i] > TG + 1) { gRenewInside(i, u); continue; }
       let lat = gLat[i];
       let lon = gLon[i];
       sampleField(lat, lon);
@@ -619,38 +625,45 @@
       const x = cl * cs;
       const y = sl;
       const z = -cl * sn;
-      let fTarget = 1;
+      let deep = inside && u - gIn[i] > 6;           // nach 1.5 h drin sicher unsichtbar
       if (born) {
         const cd = x * cx + y * cy + z * cz;
         if (cd > COS_LIM) {
           const ang = Math.acos(Math.min(1, cd));
           const rs = (ang * RE) / DRAW;            // Abstand in der Rechnung des Sturms (dort echte Grösse)
-          if (rs < rw) { gWipe[i] = u; gFadeC[i] = gFade[i]; continue; }
-          if (rw > 0) fTarget = 0.25 + 0.75 * smooth(rw, rw + FADE_D, rs);
-          const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture * 0.6;
-          if (w > 0 && ang > 1e-6) {
-            const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
-            const b0 = Math.floor(fb);
-            const fr = fb - b0;
-            const vt = profT[b0] * (1 - fr) + profT[b0 + 1] * fr;
-            // leichter Sog nach innen, damit die Linien den Rand des Sturms erreichen
-            const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr - 4 * dev;
+          if (ang > 1e-6) {
             // nach aussen zeigende Richtung (in der Tangentialebene) und Drehrichtung gegen den Uhrzeigersinn
             const sa = Math.sin(ang);
             const ox = (x * cd - cx) / sa;
             const oy = (y * cd - cy) / sa;
             const oz = (z * cd - cz) / sa;
-            const tx = y * oz - z * oy;
-            const ty = z * ox - x * oz;
-            const tz = x * oy - y * ox;
-            const vx = vr * ox + vt * tx;
-            const vy = vr * oy + vt * ty;
-            const vz = vr * oz + vt * tz;
-            // in Ost- und Nordkomponente zerlegen; dazu der Zug des Sturms (geteilt durch die Vergrösserung)
-            const us = -sn * vx - cs * vz + uTr / DRAW;
-            const vs = -sl * cs * vx + cl * vy + sl * sn * vz;
-            uE = uE * (1 - w) + us * w;
-            vN = vN * (1 - w) + vs * w;
+            const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture * 0.6;
+            if (w > 0) {
+              const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
+              const b0 = Math.floor(fb);
+              const fr = fb - b0;
+              const vt = profT[b0] * (1 - fr) + profT[b0 + 1] * fr;
+              // leichter Sog nach innen, damit die Linien den Rand des Sturms erreichen
+              const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr - 4 * dev;
+              const tx = y * oz - z * oy;
+              const ty = z * ox - x * oz;
+              const tz = x * oy - y * ox;
+              const vx = vr * ox + vt * tx;
+              const vy = vr * oy + vt * ty;
+              const vz = vr * oz + vt * tz;
+              // in Ost- und Nordkomponente zerlegen; dazu der Zug des Sturms (geteilt durch die Vergrösserung)
+              const us = -sn * vx - cs * vz + uTr / DRAW;
+              const vs = -sl * cs * vx + cl * vy + sl * sn * vz;
+              uE = uE * (1 - w) + us * w;
+              vN = vN * (1 - w) + vs * w;
+            }
+            if (rs < rw) {
+              // hineingeflossen: Zeit merken und weiter nach innen schieben, bis die Linie ganz drin ist
+              if (!inside) gIn[i] = u;
+              if (rs < rw - R_SOFT) deep = true;
+              uE -= PUSH * (-sn * ox - cs * oz);
+              vN -= PUSH * (-sl * cs * ox + cl * oy + sl * sn * oz);
+            }
           }
         }
       }
@@ -658,28 +671,23 @@
       lon += (uE * MV * h) / Math.max(cl, 0.05);
       if (lon > Math.PI) lon -= 2 * Math.PI;
       if (lon < -Math.PI) lon += 2 * Math.PI;
-      // Deckkraft weich zum Ziel (kurz vor dem Rand schwächer)
-      gFade[i] = fTarget < gFade[i] ? Math.max(fTarget, gFade[i] - h / FADE_OUT) : Math.min(fTarget, gFade[i] + h / FADE_IN);
-      gLife[i] -= h;
       gAge[i] += h;
-      if (gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRenew(i, u); continue; }
+      if (gIn[i] < 0) {
+        // draussen: Lebenszeit läuft ab (drinnen nicht, sonst verschwände der Rest der Linie draussen auf einmal)
+        gLife[i] -= h;
+        if (gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRespawn(i); continue; }
+      } else if (Math.abs(lat) > 1.45) { gRenewInside(i, u); continue; }
       gPlace(i, lat, lon);
-      // weich ein- und ausblenden über die Lebenszeit
-      gBr[i] = Math.min(1, gLife[i] / (4 * 3600)) * Math.min(1, gAge[i] / (2 * 3600));
+      // weich ein- und ausblenden über die Lebenszeit; tief im Sturm dunkel (falls es wieder herauskäme)
+      gBr[i] = deep ? 0 : Math.min(1, gLife[i] / (4 * 3600)) * Math.min(1, gAge[i] / (2 * 3600));
       gSp[i] = Math.sqrt(uE * uE + vN * vN);
     }
   }
-  // Schnittzeiten und Deckkraft für den Grafikchip: Beim Einwischen läuft der Schnitt in WIPE vom Ende der Linie
-  // bis zum Kopf
-  function gCuts(u) {
-    let dirty = false;
-    for (let i = 0; i < NG; i += 1) {
-      let c = gCut0[i];
-      const w0 = gWipe[i];
-      if (w0 >= 0) c = Math.max(c, w0 - TG - 1 + ((u - w0) / WIPE) * (TG + WIPE + 1.2));
-      if (c !== gCut[i * 2] || gFade[i] !== gCut[i * 2 + 1]) { gCut[i * 2] = c; gCut[i * 2 + 1] = gFade[i]; dirty = true; }
-    }
-    if (dirty) cutTex.needsUpdate = true;
+  // Rand des Sturms für den Grafikchip: Mitte und Kosinus der Winkel (weicher Rand von rw − R_SOFT bis rw)
+  function gClip(t) {
+    gMat.uniforms.uStorm.value.copy(centerAt(t));
+    if (rwS < 0.002 * R_OUT) { gMat.uniforms.uClip.value.set(2, 3); return; }
+    gMat.uniforms.uClip.value.set(Math.cos((rwS * DRAW) / RE), Math.cos((Math.max(0, rwS - R_SOFT) * DRAW) / RE));
   }
   // Ein Stück von der letzten festen Ecke zur aktuellen Lage in Platz «slot» schreiben (Zeiten b0 → b1)
   function gWrite(slot, b0, b1, fix) {
@@ -734,7 +742,8 @@
     }
     const u = gC + gAcc / SEG_DT;
     gWrite(TG, gC, u, false);
-    gCuts(u);
+    if (cutDirty) { cutTex.needsUpdate = true; cutDirty = false; }
+    gClip(t);
     gMat.uniforms.uFrame.value = u;
   }
   // in jedem Bild so viel, wie Modellzeit vergangen ist (bei Pause nichts)
@@ -747,6 +756,7 @@
   // beim Öffnen und nach Änderungen: Schweife vorrechnen, damit sofort Linien zu sehen sind
   function prewarmGlobal(t) {
     computeField(t);
+    rwReset = true;
     gRun(TG * SEG_DT, t, SEG_DT);
   }
 
@@ -989,8 +999,8 @@
         float th0 = atan(vP.y, vP.x);
         vec2 c2 = layer(r, th0, uTau.x, uCyc.x) * uWA + layer(r, th0, uTau.y, uCyc.y) * (1.0 - uWA);
         float cloud = c2.x;
-        float eye = smoothstep(0.03, 0.058, r);             // Auge frei
-        float dw = (r - 0.068) / 0.022;
+        float eye = smoothstep(0.04, 0.072, r);             // Auge frei
+        float dw = (r - 0.086) / 0.026;
         float wall = exp(-dw * dw);                         // helle Augenwand
         cloud = cloud * mix(1.0, eye, uBand) + wall * 0.6 * uBand;
         float c = clamp(mix(c2.y, cloud, uBand) * uDev, 0.0, 1.0);
@@ -1096,7 +1106,7 @@
   // Isobaren: Ringe gleichen Drucks mit Beschriftung (Profil nach Holland: p = pc + Δp·exp(−Rm/r))
   const isoGroup = new THREE.Group();
   storm.add(isoGroup);
-  const ISO_LEVELS = [1005, 1000, 990, 980, 970, 960, 950, 945];
+  const ISO_LEVELS = [1005, 1000, 990, 980, 970, 960, 950, 940];
   const isoRings = ISO_LEVELS.map(L => {
     const n = 160;
     const g = new THREE.BufferGeometry();
