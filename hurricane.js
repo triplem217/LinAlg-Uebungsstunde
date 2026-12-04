@@ -66,6 +66,8 @@
   const stormTime = t => K.clamp(t - T0, 0, HOURS * 3600);
   // die Luftpakete des Sturms erscheinen erst, nachdem das Tief sichtbar entstanden ist
   const fadeIn = t => smooth(T0 + 3 * 3600, T0 + 9 * 3600, t);
+  // gegen Ende blenden alle Linien und Pfeile aus: Am Schluss bleibt das gewohnte Bild aus Wolken
+  const endFade = t => 1 - smooth(T_TOTAL - 18 * 3600, T_TOTAL - 5 * 3600, t);
   // Zeitlupe während der Entstehung (Tief bis Spirale, 24–50 h): dort läuft die Uhr halb so schnell, damit man
   // das Einströmen und die Ablenkung in Ruhe verfolgen kann (bei Tempo ×1 etwa 32 s statt 16 s)
   const SLOW = 0.5;
@@ -525,7 +527,7 @@
   const gMat = new THREE.ShaderMaterial({
     uniforms: {
       uFrame: { value: 0 }, uTG: { value: TG }, uCut: { value: cutTex },
-      uStorm: { value: new THREE.Vector3(1, 0, 0) }, uClip: { value: new THREE.Vector2(2, 3) }
+      uStorm: { value: new THREE.Vector3(1, 0, 0) }, uClip: { value: new THREE.Vector2(2, 3) }, uAlpha: { value: 1 }
     },
     vertexShader: `
       #include <common>
@@ -571,12 +573,13 @@
       varying vec3 vW;
       uniform vec3 uStorm;
       uniform vec2 uClip;
+      uniform float uAlpha;
       void main() {
         #include <logdepthbuf_fragment>
         // Wipe am Rand des Sturms: was drinnen liegt, ist weg (weicher Rand); fliesst eine Linie hinein,
         // verschwindet sie Stück für Stück am Rand
         float vis = 1.0 - smoothstep(uClip.x, uClip.y, dot(normalize(vW), uStorm));
-        gl_FragColor = vec4(vCol * vA * vis * 1.25, 1.0);
+        gl_FragColor = vec4(vCol * vA * vis * uAlpha * 1.25, 1.0);
       }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending
   });
@@ -761,7 +764,9 @@
   }
   // in jedem Bild so viel, wie Modellzeit vergangen ist (bei Pause nichts)
   function advectGlobal(dtModel, t) {
-    globalLines.visible = st.vis.global;
+    const ef = endFade(t);
+    gMat.uniforms.uAlpha.value = ef;
+    globalLines.visible = st.vis.global && ef > 0;
     if (!st.vis.global || dtModel <= 0) return;
     computeField(t);
     gRun(Math.min(dtModel, 3 * SEG_DT), t, SEG_DT / 2);
@@ -1185,8 +1190,9 @@
     const inRange = i => { const r = Math.hypot(px[i], py[i]); return gone[i] < 0 && r > 150e3 && r < 450e3; };
     if (probe >= 0 && gone[probe] < 0 && r0 > 110e3 && r0 < 500e3) { /* behalten */ } else probe = -1;
     if (probe < 0) for (let i = 0; i < NT; i += 1) if (inRange(i)) { probe = i; break; }
-    forceGroup.visible = st.vis.forces && probe >= 0 && fadeIn(t) > 0.8;
+    forceGroup.visible = st.vis.forces && probe >= 0 && fadeIn(t) > 0.8 && endFade(t) > 0;
     if (!forceGroup.visible) return;
+    fadeGroup(forceGroup, endFade(t));
     const i = probe;
     const x = qx[i] + (px[i] - qx[i]) * frac;
     const y = qy[i] + (py[i] - qy[i]) * frac;
@@ -1229,8 +1235,9 @@
   const C_CAP = 0.05;
   const C_INNER = 130e3;                   // im Kern sammeln sich die Pakete: dort keine Pfeile (sonst ein Klumpen)
   function updateCori(t, frac) {
-    cori.visible = st.vis.cori && fadeIn(t) > 0.3;
+    cori.visible = st.vis.cori && fadeIn(t) > 0.3 && endFade(t) > 0;
     if (!cori.visible) return;
+    cori.material.opacity = 0.95 * endFade(t);
     const f = fAt(t);
     let o = 0;
     const put = (x, y) => { coriPos[o] = x; coriPos[o + 1] = y; coriPos[o + 2] = lz(x, y, H_CORI); o += 3; };
@@ -1427,6 +1434,16 @@
   }
 
   // ---------- Zeichnen ----------
+  // Deckkraft einer ganzen Gruppe mit f (0…1) skalieren; die ursprüngliche Deckkraft bleibt gemerkt
+  function fadeGroup(obj, f) {
+    obj.traverse(o => {
+      if (!o.material) return;
+      const m = o.material;
+      if (m.userData.op0 === undefined) { m.userData.op0 = m.opacity; m.userData.tr0 = m.transparent; }
+      m.opacity = m.userData.op0 * f;
+      m.transparent = m.userData.tr0 || f < 1;
+    });
+  }
   const basisM = new THREE.Matrix4();
   let lastFill = "";
   let rebuilds = 0;
@@ -1446,7 +1463,7 @@
     // Partikel
     parts.visible = st.vis.parts;
     trails.visible = st.vis.parts;
-    const fin = fadeIn(t);
+    const fin = fadeIn(t) * endFade(t);
     parts.visible = trails.visible = st.vis.parts && fin > 0;
     const fillKey = `${step}|${frac.toFixed(4)}|${rebuilds}|${fin.toFixed(3)}`;
     if (parts.visible && fillKey !== lastFill) {
@@ -1527,8 +1544,8 @@
       cloudMat.uniforms.uCyc.value.set(Math.floor(tau / CLOUD_CYCLE), Math.floor((tau + CLOUD_CYCLE / 2) / CLOUD_CYCLE) + 0.5);
       cloudMat.uniforms.uWA.value = 1 - Math.abs((2 * ta) / CLOUD_CYCLE - 1);
     }
-    isoGroup.visible = st.vis.isobars;
-    if (st.vis.isobars) updateIsobars(t);
+    isoGroup.visible = st.vis.isobars && endFade(t) > 0;
+    if (isoGroup.visible) { updateIsobars(t); fadeGroup(isoGroup, endFade(t)); }
     updateTief(t);
     updateForces(t, frac);
     updateCori(t, frac);
