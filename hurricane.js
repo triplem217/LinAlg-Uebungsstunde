@@ -12,8 +12,9 @@
   // ohne Erddrehung (oder am Äquator) gerade ins Zentrum. In der Augenwand steigt die Luft auf: Die Pakete
   // verschwinden dort und strömen am Rand neu ein.
   // Über den ganzen Globus fliessen die globalen Winde (Passat, Westwinde, polare Ostwinde, wandernde Wellen
-  // und Wirbel). Ablauf (Modellzeit 96 h): 24 h nur globale Winde → Störung im Passat → Tief entsteht →
-  // Einströmen → Spirale wächst → voller Hurrikan. Der Sturm selbst wird ab 24 h 72 h lang gerechnet.
+  // und Wirbel). Ablauf (Modellzeit 72 h): 24 h nur globale Winde → Störung im Passat → Tief entsteht →
+  // Einströmen → Spirale wächst → voller Hurrikan → Übergang ins Wolkenbild. Der Sturm selbst wird ab 24 h
+  // 48 h lang gerechnet.
   // Die Rechnung ist deterministisch (fester Zufallsstartwert); zurückspulen = ab Momentaufnahme neu rechnen.
 
   const C = window.LinlabCoriolis;
@@ -26,7 +27,7 @@
   const OM = 7.2921e-5;
   const RE = 6371e3;
   const DEG = Math.PI / 180;
-  const HOURS = 72;
+  const HOURS = 48;
   const DT = 180;                       // Rechenschritt in s
   const NSTEP = (HOURS * 3600) / DT;
   const DP_MAX = 8000;                  // Druckabfall im Zentrum: 80 hPa
@@ -47,8 +48,8 @@
   const TRAIL = 30;                     // Schweif: so viele Rechenschritte (1.5 h)
   const OLD_FADE = 10 * 3600;           // abgeschlossene Bahnen verschwinden in 10 h ins Tief (Wipe)
   const T0 = 24 * 3600;                 // ab hier entsteht der Sturm (vorher nur globale Winde)
-  const T_TOTAL = T0 + HOURS * 3600;    // ganzer Ablauf: 96 h
-  const PLAY_SECONDS = 60;              // 96 h dauern im Bild 60 s (Tempo ×1)
+  const T_TOTAL = T0 + HOURS * 3600;    // ganzer Ablauf: 72 h
+  const PLAY_SECONDS = 45;              // 72 h dauern im Bild 45 s (Tempo ×1, ohne Zeitlupe)
   const SPEEDS = [0.5, 1, 2, 4];
   const NB = 48;                        // Radien für die Drehung der Wolken
   const CLOUD_CYCLE = 3 * 3600;         // Wolkenmuster: jede Schicht dreht 3 h mit dem Wind, dann Überblendung
@@ -56,18 +57,18 @@
   const R_CLOUD = 700e3;
   const DRAW = 3;                       // im Bild 3× vergrössert (gerechnet wird in echter Grösse)
   const U = DRAW / RE;                  // Meter → Bildeinheiten (Erdradius = 1)
-  const TRACK_LON = 40;                 // der Sturm zieht in 96 h 40° Länge nach Westen (Kapverden → Karibik)
+  const TRACK_LON = 40;                 // der Sturm zieht im ganzen Ablauf 40° Länge nach Westen (Kapverden → Karibik)
   const CORI_EVERY = 15;                // Corioliskraft-Pfeil an jedem 15. Paket
-  const PHASES = [[0, "Globale Winde"], [24, "Tief entsteht"], [32, "Einströmen"], [44, "Spirale wächst"], [72, "Voller *"]];
+  const PHASES = [[0, "Globale Winde"], [24, "Tief entsteht"], [32, "Einströmen"], [38, "Spirale wächst"], [52, "Voller *"]];
   const NPB = 36;                       // Radien für das Windprofil des Sturms (koppelt die globalen Winde an)
 
   const smooth = (a, b, x) => { const t = K.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-  const dpAt = tau => DP_MAX * smooth(0, 48 * 3600, tau);              // tau = Zeit seit Beginn des Sturms
+  const dpAt = tau => DP_MAX * smooth(0, 30 * 3600, tau);              // tau = Zeit seit Beginn des Sturms
   const stormTime = t => K.clamp(t - T0, 0, HOURS * 3600);
   // die Luftpakete des Sturms erscheinen erst, nachdem das Tief sichtbar entstanden ist
   const fadeIn = t => smooth(T0 + 3 * 3600, T0 + 9 * 3600, t);
   // gegen Ende blenden alle Linien und Pfeile aus: Am Schluss bleibt das gewohnte Bild aus Wolken
-  const endFade = t => 1 - smooth(T_TOTAL - 18 * 3600, T_TOTAL - 5 * 3600, t);
+  const endFade = t => 1 - smooth(T_TOTAL - 18 * 3600, T_TOTAL - 6 * 3600, t);   // 2 d 6 h → 2 d 18 h
   // Zeitlupe während der Entstehung (Tief bis Spirale, 24–50 h): dort läuft die Uhr halb so schnell, damit man
   // das Einströmen und die Ablenkung in Ruhe verfolgen kann (bei Tempo ×1 etwa 32 s statt 16 s)
   const SLOW = 0.5;
@@ -86,7 +87,7 @@
   let scrubTo = null;
 
   // ---------- Zug des Sturms ----------
-  // Der Sturm (anfangs eine Störung im Passat) zieht immer: in 96 h gleichmässig 40° Länge nach Westen.
+  // Der Sturm (anfangs eine Störung im Passat) zieht immer: in 72 h gleichmässig 40° Länge nach Westen.
   // Breite und Länge der Regler sind der Startort (Standard: vor Afrika bei den Kapverden, Ziel Karibik).
   const startBasis = () => {
     const c = onSphere(st.lat * DEG, st.lon * DEG);
@@ -878,6 +879,11 @@
   // aufgestiegene Pakete: Punkte ihres Schweifs (Zeitpunkt T in Rechenschritten), die nach dem Aufsteigen
   // (Schritt g) liegen, verblassen weich; der Schweif fliesst auf seiner Bahn in diese Zone hinein
   const fadeUp = (g, T) => (g < 0 ? 1 : smooth(0, W_FADE, g + W_FADE - T));
+  // Auge frei halten: Was ins Auge gerät (z. B. ein Paket, das nach dem Aufsteigen noch weiterfliegt),
+  // verblasst weich an dessen Rand (X, Y in Bildeinheiten)
+  const EYE_IN = 26e3 * U;
+  const EYE_OUT = 46e3 * U;
+  const eyeVis = (X, Y) => smooth(EYE_IN, EYE_OUT, Math.sqrt(X * X + Y * Y));
 
   // Trajektorien: ganze Bahn ausgewählter Pakete als feine Linie (laufende und zuletzt abgeschlossene)
   const MAXPTS = NSTEP + 2;
@@ -910,7 +916,7 @@
       pos.array[k * 3] = X;
       pos.array[k * 3 + 1] = Y;
       pos.array[k * 3 + 2] = lz(X, Y, H_TRAJ);
-      speedColor(pts[k * 3 + 2], col.array, k * 3, bright);
+      speedColor(pts[k * 3 + 2], col.array, k * 3, bright * eyeVis(X, Y));
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
@@ -922,7 +928,10 @@
     const col = line.geometry.attributes.color;
     const n = Math.min(MAXPTS, pts.length / 3);
     const p = K.clamp(age, 0, 1) * (1 + WIPE_SOFT) - WIPE_SOFT;
-    for (let k = 0; k < n; k += 1) speedColor(pts[k * 3 + 2], col.array, k * 3, smooth(p, p + WIPE_SOFT, n > 1 ? k / (n - 1) : 1));
+    for (let k = 0; k < n; k += 1) {
+      const w = smooth(p, p + WIPE_SOFT, n > 1 ? k / (n - 1) : 1);
+      speedColor(pts[k * 3 + 2], col.array, k * 3, w * eyeVis(pts[k * 3] * U, pts[k * 3 + 1] * U));
+    }
     col.needsUpdate = true;
   }
 
@@ -964,6 +973,7 @@
       uDev: { value: 0 },
       uBand: { value: 0 },
       uDir: { value: 1 },
+      uEnd: { value: 0 },
       uR: { value: R_CLOUD * U }
     },
     vertexShader: `
@@ -987,6 +997,7 @@
       uniform float uDev;
       uniform float uBand;
       uniform float uDir;
+      uniform float uEnd;
       float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p) {
         vec2 i = floor(p);
@@ -1006,9 +1017,10 @@
         int j = min(i + 1, NB - 1);
         return mix(uOm[i], uOm[j], clamp(x - float(i), 0.0, 1.0));
       }
-      // Eine Wolkenschicht, die seit tau Sekunden mit dem Wind dreht; x = Spiralwolken, y = ungeordnete Wolken.
+      // Eine Wolkenschicht, die seit tau Sekunden mit dem Wind dreht; x = Spiralwolken, y = ungeordnete Wolken,
+      // z = Schlussbild (dichte Wolkenmasse mit fasrigen Spiralbändern), w = feine Fasern entlang der Spirale.
       // (smoothstep nur mit aufsteigenden Grenzen: andersherum ist es in GLSL nicht definiert)
-      vec2 layer(float r, float th0, float tau, float cyc) {
+      vec4 layer(float r, float th0, float tau, float cyc) {
         float th = th0 - omAt(r) * tau;
         vec2 q = r * vec2(cos(th), sin(th));
         vec2 off = vec2(cyc * 5.31, cyc * 2.97);
@@ -1020,14 +1032,31 @@
         float core = 1.0 - smoothstep(0.07, 0.3, r);        // dichter Kern
         float cloud = max(bands, core) * (0.45 + 0.75 * n2);
         float blob = (1.0 - smoothstep(0.0, 0.55, r)) * (0.3 + 0.7 * n1) * 0.55;
-        return vec2(cloud, blob);
+        // Schlussbild wie auf Satellitenbildern: weisse Wolkenmasse um das Auge (CDO), aussen breite Spiralarme
+        // aus Fasern. Fasern: Rauschen in Spiralkoordinaten (quer zur Spirale fein, entlang grob); zwei
+        // Proben mit um 180° versetzter Winkelnaht, weich gemischt, damit bei ±180° keine Kante entsteht.
+        float lr = log(max(r, 0.01));
+        float a1 = mod(th + 3.14159265, 6.2831853) - 3.14159265;
+        float a2 = mod(th, 6.2831853) - 3.14159265;
+        float wS = 0.5 - 0.5 * cos(a1);
+        float f1 = fbm(vec2((a1 * uDir + 2.2 * lr) * 7.0, a1 * 1.3 + r * 3.0) + off);
+        float f2 = fbm(vec2((a2 * uDir + 2.2 * lr) * 7.0, a2 * 1.3 + r * 3.0) + off + 4.7);
+        float fil = mix(f1, f2, wS);
+        float sE = th * uDir + 2.2 * lr;
+        float armE = smoothstep(0.12, 0.85, 0.5 + 0.5 * cos(4.0 * sE + 5.0 * n1)) * (1.0 - smoothstep(0.55, 1.0, r));
+        float cdo = 1.0 - smoothstep(0.22, 0.48, r + 0.16 * (n1 - 0.5));
+        float puff = fbm(q * 30.0 + off);                      // kleine Quellwolken auf der Wolkenmasse
+        float arms = armE * smoothstep(0.25, 0.75, fil) * (0.7 + 0.7 * n2);
+        float haze = (1.0 - smoothstep(0.3, 1.0, r)) * smoothstep(0.45, 0.85, n2) * 0.35;   // lockere Wolkenfelder
+        float endC = max(cdo * (0.86 + 0.14 * puff), max(arms, haze));
+        return vec4(cloud, blob, endC, 0.6 * puff + 0.4 * fil);
       }
       void main() {
         #include <logdepthbuf_fragment>
         float r = length(vP);
         if (r > 1.0) discard;
         float th0 = atan(vP.y, vP.x);
-        vec2 c2 = layer(r, th0, uTau.x, uCyc.x) * uWA + layer(r, th0, uTau.y, uCyc.y) * (1.0 - uWA);
+        vec4 c2 = layer(r, th0, uTau.x, uCyc.x) * uWA + layer(r, th0, uTau.y, uCyc.y) * (1.0 - uWA);
         float cloud = c2.x;
         float eye = smoothstep(0.04, 0.072, r);             // Auge frei
         float dw = (r - 0.086) / 0.026;
@@ -1035,7 +1064,15 @@
         cloud = cloud * mix(1.0, eye, uBand) + wall * 0.6 * uBand;
         float c = clamp(mix(c2.y, cloud, uBand) * uDev, 0.0, 1.0);
         vec3 col = mix(vec3(0.58, 0.66, 0.76), vec3(1.0), smoothstep(0.15, 0.85, c));
-        gl_FragColor = vec4(col, c * 0.88);
+        // Übergang ins Schlussbild: Auge zieht sich zusammen, die Wolkenmasse schliesst sich darum
+        float eyeE = smoothstep(0.014, 0.03, r);
+        float dwE = (r - 0.034) / 0.012;
+        float cE = clamp(c2.z * eyeE + exp(-dwE * dwE) * 0.25 * eyeE, 0.0, 1.0);
+        vec3 colE = mix(vec3(0.60, 0.68, 0.78), vec3(1.0), smoothstep(0.2, 0.9, cE));
+        colE *= (0.86 + 0.14 * c2.w) * mix(0.72, 1.0, smoothstep(0.02, 0.07, r));   // Fasern, grauer Rand am Auge
+        c = mix(c, cE, uEnd);
+        col = mix(col, colE, uEnd);
+        gl_FragColor = vec4(col, c * mix(0.88, 0.97, uEnd));
       }`,
     transparent: true, depthWrite: false
   });
@@ -1480,7 +1517,7 @@
         const edge = (1 - smooth(0.8 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y))) * fin;
         // aufgestiegen: Was nach dem Aufsteigen kommt, verblasst weich (Wipe entlang des Schweifs)
         const g = gone[i];
-        speedColor(sp[i], partCol, i * 3, edge * moving(sp[i]) * fadeUp(g, step - 1 + frac));
+        speedColor(sp[i], partCol, i * 3, edge * moving(sp[i]) * fadeUp(g, step - 1 + frac) * eyeVis(x, y));
         // Band: aktuelle Lage, dann die früheren Schritte (der neueste Schritt liegt schon vor der Lage)
         ptX[0] = x; ptY[0] = y; ptS[0] = sp[i];
         for (let m = 1; m < TV; m += 1) {
@@ -1503,7 +1540,7 @@
           const Z = lz(X, Y, H_PART);
           trailPos[o] = X - ty * w; trailPos[o + 1] = Y + tx * w; trailPos[o + 2] = Z;
           trailPos[o + 3] = X + ty * w; trailPos[o + 4] = Y - tx * w; trailPos[o + 5] = Z;
-          speedColor(ptS[j], trailCol, o, fa ** 1.6 * edge * moving(ptS[j]) * fadeUp(g, j === 0 ? step - 1 + frac : step - j));
+          speedColor(ptS[j], trailCol, o, fa ** 1.6 * edge * moving(ptS[j]) * fadeUp(g, j === 0 ? step - 1 + frac : step - j) * eyeVis(X, Y));
           trailCol[o + 3] = trailCol[o]; trailCol[o + 4] = trailCol[o + 1]; trailCol[o + 5] = trailCol[o + 2];
           o += 6;
         }
@@ -1533,9 +1570,11 @@
     clouds.visible = st.vis.clouds;
     if (st.vis.clouds) {
       const f = Math.abs(fAt(t));
-      cloudMat.uniforms.uDev.value = smooth(14 * 3600, 56 * 3600, tau);
-      cloudMat.uniforms.uBand.value = smooth(28 * 3600, 60 * 3600, tau) * K.clamp(f / 2.5e-5, 0, 1);
+      cloudMat.uniforms.uDev.value = smooth(9 * 3600, 35 * 3600, tau);
+      cloudMat.uniforms.uBand.value = smooth(17 * 3600, 38 * 3600, tau) * K.clamp(f / 2.5e-5, 0, 1);
       cloudMat.uniforms.uDir.value = fAt(t) < 0 ? -1 : 1;
+      // Schlussbild nur, wenn sich wirklich ein Wirbel bildet (ohne Erddrehung keine Spirale)
+      cloudMat.uniforms.uEnd.value = (1 - endFade(t)) * K.clamp(f / 2.5e-5, 0, 1);
       cloudMat.uniforms.uOm.value.set(cloudOm);
       // zwei Schichten, um eine halbe Runde versetzt; jede blendet ein, dreht mit und blendet wieder aus
       const ta = tau % CLOUD_CYCLE;
