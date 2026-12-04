@@ -72,7 +72,7 @@
 
   // ---------- Zustand (wird nicht gespeichert) ----------
   const defaults = () => ({ lat: 15, lon: -20, rot: true, speed: 1,
-    vis: { global: true, parts: true, traj: true, clouds: true, isobars: true, cori: true, forces: false, hud: true } });
+    vis: { global: true, parts: true, traj: true, clouds: true, isobars: false, cori: false, forces: false, hud: false } });
   const st = defaults();
   let tPlay = 0;              // angezeigte Zeit (s)
   let playing = false;
@@ -467,10 +467,14 @@
   const gPrevS = new Float32Array(NG);
   // Einwischen in den Sturm: Zeit, ab der die Linie hineingewischt wird (−1 = nicht), und pro Paket die Zeit, vor
   // der seine Ecken unsichtbar sind (der Grafikchip liest sie aus einer kleinen Tabelle)
+  // Dazu die Deckkraft der ganzen Linie: Sie blendet kurz vor dem Sturmrand weich aus (Tabelle: Schnitt, Deckkraft).
   const gWipe = new Float32Array(NG).fill(-1);
   const gCut0 = new Float32Array(NG).fill(-1e9);
-  const gCut = new Float32Array(CUT_W * CUT_H).fill(-1e9);
-  const cutTex = new THREE.DataTexture(gCut, CUT_W, CUT_H, THREE.RedFormat, THREE.FloatType);
+  const gFade = new Float32Array(NG).fill(1);
+  const gFadeC = new Float32Array(NG);
+  const gCut = new Float32Array(CUT_W * CUT_H * 2);
+  for (let i = 0; i < CUT_W * CUT_H; i += 1) { gCut[i * 2] = -1e9; gCut[i * 2 + 1] = 1; }
+  const cutTex = new THREE.DataTexture(gCut, CUT_W, CUT_H, THREE.RGFormat, THREE.FloatType);
   cutTex.minFilter = cutTex.magFilter = THREE.NearestFilter;
   cutTex.needsUpdate = true;
   const gSegPos = new Float32Array(NG * NSLOT * 2 * 3);
@@ -538,8 +542,8 @@
         float a = clamp(1.0 - age / uTG, 0.0, 1.0);
         // Einwischen: Ecken vor der Schnittzeit des Pakets sind weg (weicher Übergang über ein Stück)
         int id = int(aIdx + 0.5);
-        float cut = texelFetch(uCut, ivec2(id % ${CUT_W}, id / ${CUT_W}), 0).r;
-        float wipe = clamp(aBirth - cut, 0.0, 1.0);
+        vec2 cf = texelFetch(uCut, ivec2(id % ${CUT_W}, id / ${CUT_W}), 0).rg;
+        float wipe = clamp(aBirth - cf.x, 0.0, 1.0) * cf.y;
         // zum Rand der Kugel hin ausblenden (dort stapeln sich die Linien sonst zu einem hellen Saum)
         float facing = dot(normalize(position), normalize(cameraPosition - position));
         vA = pow(a, 1.3) * aB * wipe * smoothstep(0.0, 0.35, facing);
@@ -563,11 +567,21 @@
   // Die globalen Linien um h Sekunden Modellzeit weiterbewegen (u = Zeit danach in Stück-Einheiten).
   // Um den Sturm herum biegen sie sanft zu ihm hin (ein Teil seines Windprofils und ein leichter Sog). Erreicht ein
   // Paket den Rand des Sturms, bleibt sein Kopf dort stehen und die Linie wird von hinten her hineingewischt;
-  // drinnen übernehmen die Luftpakete des Sturms. Der Rand ist dort, wo die Luft des Sturms sichtbar strömt (mehr als
+  // dabei blendet sie weich aus (schon kurz vor dem Rand beginnend). Drinnen übernehmen die Luftpakete des Sturms. Der Rand ist dort, wo die Luft des Sturms sichtbar strömt (mehr als
   // 3 m/s im Windprofil), er wächst also mit dem Tief von der Mitte nach aussen.
   const stormC = new THREE.Vector3();
   const MV = DRAW / RE;                  // Meter → Winkel im Bild (wie beim Sturm 3× vergrössert)
   const R_WIPE = 0.85 * R_OUT;
+  const FADE_D = 0.15 * R_OUT;           // so weit vor dem Rand beginnt das Ausblenden
+  const FADE_OUT = 3600;                 // höchstens so schnell (Modellzeit) blendet eine Linie aus …
+  const FADE_IN = 2 * 3600;              // … bzw. wieder ein
+  // neu starten; war die Linie gerade am Ausblenden, wird ihr alter Schweif ganz versteckt
+  function gRenew(i, u) {
+    if (gFade[i] < 0.999) gCut0[i] = u + 0.2;
+    gRespawn(i);
+    gWipe[i] = -1;
+    gFade[i] = 1;
+  }
   function gAdvance(h, t, u) {
     const tau = stormTime(t);
     const born = t > T0;
@@ -587,12 +601,10 @@
     const capture = smooth(0.03, 0.35, dev);
     for (let i = 0; i < NG; i += 1) {
       if (gWipe[i] >= 0) {
-        // wird gerade hineingewischt: Kopf bleibt stehen; danach anderswo neu
-        if (u - gWipe[i] >= WIPE) {
-          gRespawn(i);
-          gWipe[i] = -1;
-          gCut0[i] = u + 0.2;
-        }
+        // wird gerade hineingewischt: Kopf bleibt stehen, die Linie blendet bis zum Schluss ganz aus; danach anderswo neu
+        const pw = (u - gWipe[i]) / WIPE;
+        if (pw >= 1) { gFade[i] = 0; gRenew(i, u); continue; }
+        gFade[i] = gFadeC[i] * (1 - smooth(0, 1, pw));
         continue;
       }
       let lat = gLat[i];
@@ -607,12 +619,14 @@
       const x = cl * cs;
       const y = sl;
       const z = -cl * sn;
+      let fTarget = 1;
       if (born) {
         const cd = x * cx + y * cy + z * cz;
         if (cd > COS_LIM) {
           const ang = Math.acos(Math.min(1, cd));
           const rs = (ang * RE) / DRAW;            // Abstand in der Rechnung des Sturms (dort echte Grösse)
-          if (rs < rw) { gWipe[i] = u; continue; }
+          if (rs < rw) { gWipe[i] = u; gFadeC[i] = gFade[i]; continue; }
+          if (rw > 0) fTarget = 0.25 + 0.75 * smooth(rw, rw + FADE_D, rs);
           const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture * 0.6;
           if (w > 0 && ang > 1e-6) {
             const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
@@ -644,23 +658,26 @@
       lon += (uE * MV * h) / Math.max(cl, 0.05);
       if (lon > Math.PI) lon -= 2 * Math.PI;
       if (lon < -Math.PI) lon += 2 * Math.PI;
+      // Deckkraft weich zum Ziel (kurz vor dem Rand schwächer)
+      gFade[i] = fTarget < gFade[i] ? Math.max(fTarget, gFade[i] - h / FADE_OUT) : Math.min(fTarget, gFade[i] + h / FADE_IN);
       gLife[i] -= h;
       gAge[i] += h;
-      if (gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRespawn(i); continue; }
+      if (gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRenew(i, u); continue; }
       gPlace(i, lat, lon);
       // weich ein- und ausblenden über die Lebenszeit
       gBr[i] = Math.min(1, gLife[i] / (4 * 3600)) * Math.min(1, gAge[i] / (2 * 3600));
       gSp[i] = Math.sqrt(uE * uE + vN * vN);
     }
   }
-  // Schnittzeiten für den Grafikchip: Beim Einwischen läuft der Schnitt in WIPE vom Ende der Linie bis zum Kopf
+  // Schnittzeiten und Deckkraft für den Grafikchip: Beim Einwischen läuft der Schnitt in WIPE vom Ende der Linie
+  // bis zum Kopf
   function gCuts(u) {
     let dirty = false;
     for (let i = 0; i < NG; i += 1) {
       let c = gCut0[i];
       const w0 = gWipe[i];
       if (w0 >= 0) c = Math.max(c, w0 - TG - 1 + ((u - w0) / WIPE) * (TG + WIPE + 1.2));
-      if (c !== gCut[i]) { gCut[i] = c; dirty = true; }
+      if (c !== gCut[i * 2] || gFade[i] !== gCut[i * 2 + 1]) { gCut[i * 2] = c; gCut[i * 2 + 1] = gFade[i]; dirty = true; }
     }
     if (dirty) cutTex.needsUpdate = true;
   }
