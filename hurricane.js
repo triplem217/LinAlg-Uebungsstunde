@@ -37,12 +37,15 @@
   const KQ = 1e-6;                      // quadratische Reibung am Boden (1/m): bremst Pendeln, Luft spiralt hinein
   const R_OUT = 900e3;                  // Gebiet
   const R_SPAWN = [600e3, 900e3];       // hier strömt neue Luft ein
-  const R_EYE = 40e3;                   // Auge: hier steigt die Luft auf. Pakete fliegen hinein und werden am Rand
-  const EYE_SOFT = 12e3;                //   weggeschnitten (Wipe, weicher Rand ±12 km), ihr Schweif läuft hinterher
+  const R_EYE = 40e3;
+  const R_SINK = 100e3;                 // Augenwand: hier steigt Luft auf
+  const SINK_RATE = 1 / 3600;
+  const W_FADE = 8;                     // Aufsteigen: Der Schweif läuft auf seiner Bahn weiter und verblasst dabei
+                                        //   über so viele Rechenschritte (24 min) entlang seiner Länge
   const NP = 3200;                      // Luftpakete
   const NT = 40;                        // davon mit ganzer Bahn (Trajektorien)
   const TRAIL = 30;                     // Schweif: so viele Rechenschritte (1.5 h)
-  const OLD_FADE = 10 * 3600;           // abgeschlossene Bahnen blenden in 10 h aus
+  const OLD_FADE = 10 * 3600;           // abgeschlossene Bahnen verschwinden in 10 h ins Tief (Wipe)
   const T0 = 24 * 3600;                 // ab hier entsteht der Sturm (vorher nur globale Winde)
   const T_TOTAL = T0 + HOURS * 3600;    // ganzer Ablauf: 96 h
   const PLAY_SECONDS = 60;              // 96 h dauern im Bild 60 s (Tempo ×1)
@@ -117,7 +120,7 @@
   const qx = new Float64Array(NP);      // Lage vor dem letzten Schritt (für weiche Bewegung zwischen den Schritten)
   const qy = new Float64Array(NP);
   const sp = new Float32Array(NP);      // Tempo (m/s)
-  const dying = new Int16Array(NP).fill(-1); // Schritte seit dem Flug ins Auge (−1 = draussen)
+  const gone = new Int32Array(NP).fill(-1); // Schritt, an dem das Paket aufgestiegen ist (−1 = unterwegs)
   const trX = new Float32Array(NP * TRAIL);
   const trY = new Float32Array(NP * TRAIL);
   const trS = new Float32Array(NP * TRAIL);
@@ -165,14 +168,14 @@
   function takeSnap() {
     snaps[step / SNAP_EVERY] = {
       step, tSim, seed, probe,
-      px: px.slice(), py: py.slice(), pu: pu.slice(), pv: pv.slice(), qx: qx.slice(), qy: qy.slice(), sp: sp.slice(), dying: dying.slice(),
+      px: px.slice(), py: py.slice(), pu: pu.slice(), pv: pv.slice(), qx: qx.slice(), qy: qy.slice(), sp: sp.slice(), gone: gone.slice(),
       trX: trX.slice(), trY: trY.slice(), trS: trS.slice(), cloudOm: cloudOm.slice(), profT: profT.slice(), profR: profR.slice(),
       tracers: tracers.map(tr => ({ cur: tr.cur.slice(), old: tr.old ? tr.old.slice() : null, oldEnd: tr.oldEnd }))
     };
   }
   function restoreSnap(sn) {
     ({ step, tSim, seed, probe } = sn);
-    px.set(sn.px); py.set(sn.py); pu.set(sn.pu); pv.set(sn.pv); qx.set(sn.qx); qy.set(sn.qy); sp.set(sn.sp); dying.set(sn.dying);
+    px.set(sn.px); py.set(sn.py); pu.set(sn.pu); pv.set(sn.pv); qx.set(sn.qx); qy.set(sn.qy); sp.set(sn.sp); gone.set(sn.gone);
     trX.set(sn.trX); trY.set(sn.trY); trS.set(sn.trS); cloudOm.set(sn.cloudOm); profT.set(sn.profT); profR.set(sn.profR);
     sn.tracers.forEach((t, i) => {
       tracers[i].cur = t.cur.slice();
@@ -185,7 +188,7 @@
     seed = 20261203;
     step = 0;
     tSim = 0;
-    dying.fill(-1);
+    gone.fill(-1);
     for (let i = 0; i < NP; i += 1) {
       if (i < NT) {
         // Trajektorien: gleichmässig verteilt auf einem Ring, damit schöne Spiralarme entstehen
@@ -214,27 +217,6 @@
     pbR.fill(0);
     pbC.fill(0);
     for (let i = 0; i < NP; i += 1) {
-      if (dying[i] >= 0) {
-        // im Auge: Das Paket steigt auf und rückt zur Mitte (unsichtbar); sein Schweif läuft hinterher und
-        // verschwindet am Rand des Auges. Ist auch das Ende drin, strömt es am Rand des Gebiets neu ein.
-        dying[i] += 1;
-        qx[i] = px[i];
-        qy[i] = py[i];
-        if (dying[i] >= TRAIL) {
-          dying[i] = -1;
-          spawn(i, R_SPAWN[0], R_SPAWN[1]);
-          if (i < NT) { tracers[i].cur = [px[i], py[i], 0]; tracers[i].dirty = true; }
-          continue;
-        }
-        px[i] *= 0.5;
-        py[i] *= 0.5;
-        pu[i] = pv[i] = 0;
-        sp[i] = 0;
-        trX[i * TRAIL + head] = px[i];
-        trY[i * TRAIL + head] = py[i];
-        trS[i * TRAIL + head] = 0;
-        continue;
-      }
       let x = px[i];
       let y = py[i];
       let u = pu[i];
@@ -270,35 +252,39 @@
       pv[i] = v;
       sp[i] = Math.sqrt(u * u + v * v);
       const rr = Math.sqrt(x * x + y * y);
-      // Tangentialwind für die Drehung der Wolken
-      if (rr < R_CLOUD && rr > 1) {
+      const up = gone[i] >= 0;
+      // Tangentialwind für die Drehung der Wolken (nur Pakete, die noch nicht aufgestiegen sind)
+      if (!up && rr < R_CLOUD && rr > 1) {
         const b = Math.min(NB - 1, Math.floor((rr / R_CLOUD) * NB));
         binSum[b] += (x * v - y * u) / rr;
         binCnt[b] += 1;
       }
-      if (rr < R_OUT && rr > 1) {
+      if (!up && rr < R_OUT && rr > 1) {
         const b = Math.min(NPB - 1, Math.floor((rr / R_OUT) * NPB));
         pbT[b] += (x * v - y * u) / rr;
         pbR[b] += (x * u + y * v) / rr;
         pbC[b] += 1;
       }
-      // weit draussen: am Rand neu einströmen
-      if (rr > 1.4 * R_OUT) {
+      // aufgestiegen und Schweif ganz verblasst: am Rand neu einströmen; weit draussen ebenso
+      if ((up && step + 1 - gone[i] >= TRAIL + W_FADE) || rr > 1.4 * R_OUT) {
+        gone[i] = -1;
         spawn(i, R_SPAWN[0], R_SPAWN[1]);
-        if (i < NT) startTracer(i);
+        if (i < NT) { if (!up) startTracer(i); tracers[i].cur = [px[i], py[i], 0]; tracers[i].dirty = true; }
         continue;
       }
+      // Schweif folgt weiter der Bahn (auch nach dem Aufsteigen, dort verblasst er beim Zeichnen)
       trX[i * TRAIL + head] = x;
       trY[i * TRAIL + head] = y;
       trS[i * TRAIL + head] = sp[i];
+      if (up) continue;
       if (i < NT) {
         tracers[i].cur.push(x, y, sp[i]);
         tracers[i].dirty = true;
       }
-      // ins Auge geflogen: ab jetzt steigt es auf (Bahn bis hier wird zur abgeschlossenen Trajektorie)
-      if (rr < R_EYE) {
-        dying[i] = 0;
-        if (i < NT) startTracer(i);
+      // Aufsteigen im Auge und in der Augenwand: Ab hier verblasst der Schweif (Bahn wird abgeschlossen)
+      if (rr < R_EYE || (rr < R_SINK && d0 > 0 && rnd() < SINK_RATE * DT)) {
+        gone[i] = step + 1;
+        if (i < NT) { startTracer(i); tracers[i].cur = []; }
       }
     }
     // Wolken drehen mit dem mittleren Tangentialwind (glatt über die Nachbarn)
@@ -884,10 +870,9 @@
   const ptS = new Float32Array(TV);
   // ruhende Pakete unsichtbar: So wächst der Sturm aus der Strömung heraus (keine stehende Scheibe)
   const moving = s => smooth(0.6, 5, s);
-  // Wipe am Auge: was drinnen liegt, ist weg (X, Y in Bildeinheiten)
-  const EYE_IN = (R_EYE - EYE_SOFT) * U;
-  const EYE_OUT = (R_EYE + EYE_SOFT) * U;
-  const eyeVis = (X, Y) => smooth(EYE_IN, EYE_OUT, Math.sqrt(X * X + Y * Y));
+  // aufgestiegene Pakete: Punkte ihres Schweifs (Zeitpunkt T in Rechenschritten), die nach dem Aufsteigen
+  // (Schritt g) liegen, verblassen weich; der Schweif fliesst auf seiner Bahn in diese Zone hinein
+  const fadeUp = (g, T) => (g < 0 ? 1 : smooth(0, W_FADE, g + W_FADE - T));
 
   // Trajektorien: ganze Bahn ausgewählter Pakete als feine Linie (laufende und zuletzt abgeschlossene)
   const MAXPTS = NSTEP + 2;
@@ -908,7 +893,7 @@
     const cur = makeTrajLine();
     const old = makeTrajLine();
     trajGroup.add(cur, old);
-    return { cur, old, oldRef: null };
+    return { cur, old, oldRef: null, oldAge: -1 };
   });
   function fillLine(line, pts, bright) {
     const pos = line.geometry.attributes.position;
@@ -920,11 +905,20 @@
       pos.array[k * 3] = X;
       pos.array[k * 3 + 1] = Y;
       pos.array[k * 3 + 2] = lz(X, Y, H_TRAJ);
-      speedColor(pts[k * 3 + 2], col.array, k * 3, bright * eyeVis(X, Y));
+      speedColor(pts[k * 3 + 2], col.array, k * 3, bright);
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
     line.geometry.setDrawRange(0, n);
+  }
+  // abgeschlossene Bahn: verschwindet vom Anfang her ins Tief hinein (Wipe mit weichem Rand)
+  const WIPE_SOFT = 0.25;
+  function wipeLine(line, pts, age) {
+    const col = line.geometry.attributes.color;
+    const n = Math.min(MAXPTS, pts.length / 3);
+    const p = K.clamp(age, 0, 1) * (1 + WIPE_SOFT) - WIPE_SOFT;
+    for (let k = 0; k < n; k += 1) speedColor(pts[k * 3 + 2], col.array, k * 3, smooth(p, p + WIPE_SOFT, n > 1 ? k / (n - 1) : 1));
+    col.needsUpdate = true;
   }
 
   // Wolken: Shader mit Spiralbändern, Rauschen, dichtem Kern und Auge; dreht pro Radius mit dem Wind
@@ -1188,8 +1182,8 @@
   function updateForces(t, frac) {
     // ein markiertes Paket zwischen 150 und 450 km wählen; behalten, solange es dort bleibt (etwas Spielraum)
     const r0 = Math.hypot(px[probe] || 0, py[probe] || 0);
-    const inRange = i => { const r = Math.hypot(px[i], py[i]); return r > 150e3 && r < 450e3; };
-    if (probe >= 0 && r0 > 110e3 && r0 < 500e3) { /* behalten */ } else probe = -1;
+    const inRange = i => { const r = Math.hypot(px[i], py[i]); return gone[i] < 0 && r > 150e3 && r < 450e3; };
+    if (probe >= 0 && gone[probe] < 0 && r0 > 110e3 && r0 < 500e3) { /* behalten */ } else probe = -1;
     if (probe < 0) for (let i = 0; i < NT; i += 1) if (inRange(i)) { probe = i; break; }
     forceGroup.visible = st.vis.forces && probe >= 0 && fadeIn(t) > 0.8;
     if (!forceGroup.visible) return;
@@ -1467,7 +1461,9 @@
         partPos[i * 3 + 2] = lz(x, y, H_PART);
         // nur ganz am Rand des Einzugsgebiets ausblenden: So sieht man die Luft von weit her kommen
         const edge = (1 - smooth(0.8 * R_OUT * U, R_OUT * U, Math.sqrt(x * x + y * y))) * fin;
-        speedColor(sp[i], partCol, i * 3, edge * moving(sp[i]) * eyeVis(x, y));
+        // aufgestiegen: Was nach dem Aufsteigen kommt, verblasst weich (Wipe entlang des Schweifs)
+        const g = gone[i];
+        speedColor(sp[i], partCol, i * 3, edge * moving(sp[i]) * fadeUp(g, step - 1 + frac));
         // Band: aktuelle Lage, dann die früheren Schritte (der neueste Schritt liegt schon vor der Lage)
         ptX[0] = x; ptY[0] = y; ptS[0] = sp[i];
         for (let m = 1; m < TV; m += 1) {
@@ -1490,7 +1486,7 @@
           const Z = lz(X, Y, H_PART);
           trailPos[o] = X - ty * w; trailPos[o + 1] = Y + tx * w; trailPos[o + 2] = Z;
           trailPos[o + 3] = X + ty * w; trailPos[o + 4] = Y - tx * w; trailPos[o + 5] = Z;
-          speedColor(ptS[j], trailCol, o, fa ** 1.6 * edge * moving(ptS[j]) * eyeVis(X, Y));
+          speedColor(ptS[j], trailCol, o, fa ** 1.6 * edge * moving(ptS[j]) * fadeUp(g, j === 0 ? step - 1 + frac : step - j));
           trailCol[o + 3] = trailCol[o]; trailCol[o + 4] = trailCol[o + 1]; trailCol[o + 5] = trailCol[o + 2];
           o += 6;
         }
@@ -1508,10 +1504,11 @@
       tracers.forEach((tr, i) => {
         const L = trajLines[i];
         if (tr.dirty) { fillLine(L.cur, tr.cur, 1); tr.dirty = false; }
-        if (tr.old !== L.oldRef) { L.oldRef = tr.old; if (tr.old) fillLine(L.old, tr.old, 1); else L.old.geometry.setDrawRange(0, 0); }
+        if (tr.old !== L.oldRef) { L.oldRef = tr.old; L.oldAge = -1; if (tr.old) fillLine(L.old, tr.old, 1); else L.old.geometry.setDrawRange(0, 0); }
         const age = tr.old ? (tau - tr.oldEnd) / OLD_FADE : 1;
         L.old.visible = Boolean(tr.old) && age < 1;
-        L.old.material.opacity = 0.95 * (1 - K.clamp(age, 0, 1)) * fin;
+        if (L.old.visible && Math.abs(age - L.oldAge) > 0.003) { L.oldAge = age; wipeLine(L.old, tr.old, age); }
+        L.old.material.opacity = 0.95 * fin;
         L.cur.material.opacity = 0.95 * fin;
       });
     }
