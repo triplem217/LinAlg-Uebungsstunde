@@ -449,6 +449,9 @@
   const SEG_DT = 900;                    // ein festes Stück pro 15 min Modellzeit
   const H_GLOB = 0.0042;
   const NSLOT = TG + 1;                  // Platz TG ist das Kopfstück
+  const WIPE = (2 * 3600) / SEG_DT;      // so lange (in Stück-Einheiten) wird eine Linie in den Sturm gewischt
+  const CUT_W = 128;                     // Breite der Tabelle mit den Schnittzeiten (eine Zeile pro 128 Pakete)
+  const CUT_H = Math.ceil(NG / CUT_W);
   const gLat = new Float64Array(NG);
   const gLon = new Float64Array(NG);
   const gCl = new Float64Array(NG);      // cos/sin von Breite und Länge (spart Rechnen)
@@ -462,10 +465,20 @@
   const gPrev = new Float32Array(NG * 3); // letzte feste Ecke mit ihrer Helligkeit und ihrem Tempo
   const gPrevB = new Float32Array(NG);
   const gPrevS = new Float32Array(NG);
+  // Einwischen in den Sturm: Zeit, ab der die Linie hineingewischt wird (−1 = nicht), und pro Paket die Zeit, vor
+  // der seine Ecken unsichtbar sind (der Grafikchip liest sie aus einer kleinen Tabelle)
+  const gWipe = new Float32Array(NG).fill(-1);
+  const gCut0 = new Float32Array(NG).fill(-1e9);
+  const gCut = new Float32Array(CUT_W * CUT_H).fill(-1e9);
+  const cutTex = new THREE.DataTexture(gCut, CUT_W, CUT_H, THREE.RedFormat, THREE.FloatType);
+  cutTex.minFilter = cutTex.magFilter = THREE.NearestFilter;
+  cutTex.needsUpdate = true;
   const gSegPos = new Float32Array(NG * NSLOT * 2 * 3);
   const gSegBirth = new Float32Array(NG * NSLOT * 2).fill(-1e6);
   const gSegSpeed = new Float32Array(NG * NSLOT * 2);
   const gSegB = new Float32Array(NG * NSLOT * 2);
+  const gSegIdx = new Float32Array(NG * NSLOT * 2);
+  for (let s = 0; s < NSLOT; s += 1) for (let i = 0; i < NG; i += 1) gSegIdx[(s * NG + i) * 2] = gSegIdx[(s * NG + i) * 2 + 1] = i;
   let gC = 0;                            // Anzahl fester Stücke bisher (= Zeit in Stück-Einheiten)
   let gAcc = 0;                          // Modellzeit seit dem letzten festen Stück
   let gSeed = 99;
@@ -495,17 +508,20 @@
   gGeo.setAttribute("aBirth", new THREE.BufferAttribute(gSegBirth, 1));
   gGeo.setAttribute("aSpeed", new THREE.BufferAttribute(gSegSpeed, 1));
   gGeo.setAttribute("aB", new THREE.BufferAttribute(gSegB, 1));
+  gGeo.setAttribute("aIdx", new THREE.BufferAttribute(gSegIdx, 1));
   ["position", "aBirth", "aSpeed", "aB"].forEach(n => gGeo.attributes[n].setUsage(THREE.DynamicDrawUsage));
   const gMat = new THREE.ShaderMaterial({
-    uniforms: { uFrame: { value: 0 }, uTG: { value: TG } },
+    uniforms: { uFrame: { value: 0 }, uTG: { value: TG }, uCut: { value: cutTex } },
     vertexShader: `
       #include <common>
       #include <logdepthbuf_pars_vertex>
       attribute float aBirth;
       attribute float aSpeed;
       attribute float aB;
+      attribute float aIdx;
       uniform float uFrame;
       uniform float uTG;
+      uniform sampler2D uCut;
       varying vec3 vCol;
       varying float vA;
       vec3 ramp(float s) {
@@ -520,9 +536,13 @@
       void main() {
         float age = uFrame - aBirth;
         float a = clamp(1.0 - age / uTG, 0.0, 1.0);
+        // Einwischen: Ecken vor der Schnittzeit des Pakets sind weg (weicher Übergang über ein Stück)
+        int id = int(aIdx + 0.5);
+        float cut = texelFetch(uCut, ivec2(id % ${CUT_W}, id / ${CUT_W}), 0).r;
+        float wipe = clamp(aBirth - cut, 0.0, 1.0);
         // zum Rand der Kugel hin ausblenden (dort stapeln sich die Linien sonst zu einem hellen Saum)
         float facing = dot(normalize(position), normalize(cameraPosition - position));
-        vA = pow(a, 1.3) * aB * smoothstep(0.0, 0.35, facing);
+        vA = pow(a, 1.3) * aB * wipe * smoothstep(0.0, 0.35, facing);
         vCol = ramp(aSpeed);
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         #include <logdepthbuf_vertex>
@@ -540,32 +560,46 @@
   const globalLines = new THREE.LineSegments(gGeo, gMat);
   globalLines.frustumCulled = false;
   scene.add(globalLines);
-  // Die globalen Linien um h Sekunden Modellzeit weiterbewegen. Im Sturmgebiet übernimmt die Strömung des Sturms:
-  // sein Windprofil (aus den Paketen) plus ein Sog nach innen, und die Linien wandern mit dem Sturm mit.
-  // Im Kern verschwinden sie (die Luft steigt auf): Der Sturm «schluckt» die Linien. Ab dem Tief sind sie im
-  // Sturmgebiet gedämpft, damit die Luftpakete des Sturms hervorstechen.
+  // Die globalen Linien um h Sekunden Modellzeit weiterbewegen (u = Zeit danach in Stück-Einheiten).
+  // Um den Sturm herum biegen sie sanft zu ihm hin (ein Teil seines Windprofils und ein leichter Sog). Erreicht ein
+  // Paket den Rand des Sturms, bleibt sein Kopf dort stehen und die Linie wird von hinten her hineingewischt;
+  // drinnen übernehmen die Luftpakete des Sturms. Der Rand ist dort, wo die Luft des Sturms sichtbar strömt (mehr als
+  // 3 m/s im Windprofil), er wächst also mit dem Tief von der Mitte nach aussen.
   const stormC = new THREE.Vector3();
   const MV = DRAW / RE;                  // Meter → Winkel im Bild (wie beim Sturm 3× vergrössert)
-  function gAdvance(h, t) {
+  const R_WIPE = 0.85 * R_OUT;
+  function gAdvance(h, t, u) {
     const tau = stormTime(t);
     const born = t > T0;
     const dev = born ? dpAt(tau) / DP_MAX : 0;
-    const focus = smooth(T0, T0 + 3 * 3600, t);
+    let rv = 0;
+    for (let b = NPB - 1; b >= 0; b -= 1) {
+      if (profT[b] * profT[b] + profR[b] * profR[b] > 9) { rv = ((b + 1) / NPB) * R_OUT; break; }
+    }
+    const rw = born ? Math.min(R_WIPE, rv) * fadeIn(t) : 0;
     stormC.copy(centerAt(t));
     const cx = stormC.x;
     const cy = stormC.y;
     const cz = stormC.z;
-    const COS_LIM = Math.cos((1.5 * R_OUT * DRAW) / RE);
+    const COS_LIM = Math.cos((1.3 * R_OUT * DRAW) / RE);
     // Zug des Sturms (echt, nicht vergrössert): nach Westen
     const uTr = -(TRACK_LON * DEG * RE * Math.cos(latOf(stormC))) / T_TOTAL;
     const capture = smooth(0.03, 0.35, dev);
     for (let i = 0; i < NG; i += 1) {
+      if (gWipe[i] >= 0) {
+        // wird gerade hineingewischt: Kopf bleibt stehen; danach anderswo neu
+        if (u - gWipe[i] >= WIPE) {
+          gRespawn(i);
+          gWipe[i] = -1;
+          gCut0[i] = u + 0.2;
+        }
+        continue;
+      }
       let lat = gLat[i];
       let lon = gLon[i];
       sampleField(lat, lon);
-      let u = sU;
-      let v = sV;
-      let bright = 1;
+      let uE = sU;
+      let vN = sV;
       const cl = gCl[i];
       const sl = gSl[i];
       const sn = gSn[i];
@@ -573,22 +607,20 @@
       const x = cl * cs;
       const y = sl;
       const z = -cl * sn;
-      let absorbed = false;
       if (born) {
         const cd = x * cx + y * cy + z * cz;
         if (cd > COS_LIM) {
           const ang = Math.acos(Math.min(1, cd));
           const rs = (ang * RE) / DRAW;            // Abstand in der Rechnung des Sturms (dort echte Grösse)
-          bright = 1 - 0.65 * focus * (1 - smooth(0.9 * R_OUT, 1.5 * R_OUT, rs));
-          const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture;
+          if (rs < rw) { gWipe[i] = u; continue; }
+          const w = (1 - smooth(0.85 * R_OUT, 1.3 * R_OUT, rs)) * capture * 0.6;
           if (w > 0 && ang > 1e-6) {
             const fb = Math.min(NPB - 1.001, Math.max(0, (rs / R_OUT) * NPB - 0.5));
             const b0 = Math.floor(fb);
             const fr = fb - b0;
             const vt = profT[b0] * (1 - fr) + profT[b0 + 1] * fr;
-            // Sog nach innen: zusätzlich zum Radialwind der Pakete, damit die Linien sichtbar hineingezogen werden
-            const sog = 7 * dev * smooth(0.08 * R_OUT, 0.35 * R_OUT, rs) * (1 - smooth(0.9 * R_OUT, 1.3 * R_OUT, rs));
-            const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr - sog;
+            // leichter Sog nach innen, damit die Linien den Rand des Sturms erreichen
+            const vr = profR[b0] * (1 - fr) + profR[b0 + 1] * fr - 4 * dev;
             // nach aussen zeigende Richtung (in der Tangentialebene) und Drehrichtung gegen den Uhrzeigersinn
             const sa = Math.sin(ang);
             const ox = (x * cd - cx) / sa;
@@ -603,25 +635,34 @@
             // in Ost- und Nordkomponente zerlegen; dazu der Zug des Sturms (geteilt durch die Vergrösserung)
             const us = -sn * vx - cs * vz + uTr / DRAW;
             const vs = -sl * cs * vx + cl * vy + sl * sn * vz;
-            u = u * (1 - w) + us * w;
-            v = v * (1 - w) + vs * w;
+            uE = uE * (1 - w) + us * w;
+            vN = vN * (1 - w) + vs * w;
           }
-          bright *= 1 - capture * (1 - smooth(0.18 * R_OUT, 0.45 * R_OUT, rs));
-          if (capture > 0.3 && rs < 0.2 * R_OUT) absorbed = true;   // im Kern: Luft steigt auf
         }
       }
-      lat += v * MV * h;
-      lon += (u * MV * h) / Math.max(cl, 0.05);
+      lat += vN * MV * h;
+      lon += (uE * MV * h) / Math.max(cl, 0.05);
       if (lon > Math.PI) lon -= 2 * Math.PI;
       if (lon < -Math.PI) lon += 2 * Math.PI;
       gLife[i] -= h;
       gAge[i] += h;
-      if (absorbed || gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRespawn(i); continue; }
+      if (gLife[i] <= 0 || Math.abs(lat) > 1.45) { gRespawn(i); continue; }
       gPlace(i, lat, lon);
       // weich ein- und ausblenden über die Lebenszeit
-      gBr[i] = bright * Math.min(1, gLife[i] / (4 * 3600)) * Math.min(1, gAge[i] / (2 * 3600));
-      gSp[i] = Math.sqrt(u * u + v * v);
+      gBr[i] = Math.min(1, gLife[i] / (4 * 3600)) * Math.min(1, gAge[i] / (2 * 3600));
+      gSp[i] = Math.sqrt(uE * uE + vN * vN);
     }
+  }
+  // Schnittzeiten für den Grafikchip: Beim Einwischen läuft der Schnitt in WIPE vom Ende der Linie bis zum Kopf
+  function gCuts(u) {
+    let dirty = false;
+    for (let i = 0; i < NG; i += 1) {
+      let c = gCut0[i];
+      const w0 = gWipe[i];
+      if (w0 >= 0) c = Math.max(c, w0 - TG - 1 + ((u - w0) / WIPE) * (TG + WIPE + 1.2));
+      if (c !== gCut[i]) { gCut[i] = c; dirty = true; }
+    }
+    if (dirty) cutTex.needsUpdate = true;
   }
   // Ein Stück von der letzten festen Ecke zur aktuellen Lage in Platz «slot» schreiben (Zeiten b0 → b1)
   function gWrite(slot, b0, b1, fix) {
@@ -669,13 +710,15 @@
     let rem = dtModel;
     while (rem > 1e-6) {
       const h = Math.min(rem, SEG_DT - gAcc, maxH);
-      gAdvance(h, t);
+      gAdvance(h, t, gC + (gAcc + h) / SEG_DT);
       gAcc += h;
       rem -= h;
       if (gAcc >= SEG_DT - 1e-6) { gAcc = 0; gCommit(); }
     }
-    gWrite(TG, gC, gC + gAcc / SEG_DT, false);
-    gMat.uniforms.uFrame.value = gC + gAcc / SEG_DT;
+    const u = gC + gAcc / SEG_DT;
+    gWrite(TG, gC, u, false);
+    gCuts(u);
+    gMat.uniforms.uFrame.value = u;
   }
   // in jedem Bild so viel, wie Modellzeit vergangen ist (bei Pause nichts)
   function advectGlobal(dtModel, t) {
