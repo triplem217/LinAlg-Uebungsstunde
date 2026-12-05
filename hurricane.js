@@ -867,7 +867,8 @@
     trailGeo.setIndex(new THREE.BufferAttribute(idx, 1));
   })();
   const trails = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({
-    vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+    vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    forceSinglePass: true                // additiv: Reihenfolge egal, also nicht zweimal zeichnen (Rück- und Vorderseite)
   }));
   trails.frustumCulled = false;
   storm.add(trails);
@@ -1032,24 +1033,29 @@
         float core = 1.0 - smoothstep(0.07, 0.3, r);        // dichter Kern
         float cloud = max(bands, core) * (0.45 + 0.75 * n2);
         float blob = (1.0 - smoothstep(0.0, 0.55, r)) * (0.3 + 0.7 * n1) * 0.55;
-        // Schlussbild wie auf Satellitenbildern: weisse Wolkenmasse um das Auge (CDO), aussen breite Spiralarme
-        // aus Fasern. Fasern: Rauschen in Spiralkoordinaten (quer zur Spirale fein, entlang grob); zwei
-        // Proben mit um 180° versetzter Winkelnaht, weich gemischt, damit bei ±180° keine Kante entsteht.
-        float lr = log(max(r, 0.01));
-        float a1 = mod(th + 3.14159265, 6.2831853) - 3.14159265;
-        float a2 = mod(th, 6.2831853) - 3.14159265;
-        float wS = 0.5 - 0.5 * cos(a1);
-        float f1 = fbm(vec2((a1 * uDir + 2.2 * lr) * 7.0, a1 * 1.3 + r * 3.0) + off);
-        float f2 = fbm(vec2((a2 * uDir + 2.2 * lr) * 7.0, a2 * 1.3 + r * 3.0) + off + 4.7);
-        float fil = mix(f1, f2, wS);
-        float sE = th * uDir + 2.2 * lr;
-        float armE = smoothstep(0.12, 0.85, 0.5 + 0.5 * cos(4.0 * sE + 5.0 * n1)) * (1.0 - smoothstep(0.55, 1.0, r));
-        float cdo = 1.0 - smoothstep(0.22, 0.48, r + 0.16 * (n1 - 0.5));
-        float puff = fbm(q * 30.0 + off);                      // kleine Quellwolken auf der Wolkenmasse
-        float arms = armE * smoothstep(0.25, 0.75, fil) * (0.7 + 0.7 * n2);
-        float haze = (1.0 - smoothstep(0.3, 1.0, r)) * smoothstep(0.45, 0.85, n2) * 0.35;   // lockere Wolkenfelder
-        float endC = max(cdo * (0.86 + 0.14 * puff), max(arms, haze));
-        return vec4(cloud, blob, endC, 0.6 * puff + 0.4 * fil);
+        float endC = 0.0;
+        float tex = 0.0;
+        if (uEnd > 0.0) {   // nur im Übergang ins Schlussbild rechnen (spart viel Rechenarbeit)
+          // Schlussbild wie auf Satellitenbildern: weisse Wolkenmasse um das Auge (CDO), aussen breite Spiralarme
+          // aus Fasern. Fasern: Rauschen in Spiralkoordinaten (quer zur Spirale fein, entlang grob); zwei
+          // Proben mit um 180° versetzter Winkelnaht, weich gemischt, damit bei ±180° keine Kante entsteht.
+          float lr = log(max(r, 0.01));
+          float a1 = mod(th + 3.14159265, 6.2831853) - 3.14159265;
+          float a2 = mod(th, 6.2831853) - 3.14159265;
+          float wS = 0.5 - 0.5 * cos(a1);
+          float f1 = fbm(vec2((a1 * uDir + 2.2 * lr) * 7.0, a1 * 1.3 + r * 3.0) + off);
+          float f2 = fbm(vec2((a2 * uDir + 2.2 * lr) * 7.0, a2 * 1.3 + r * 3.0) + off + 4.7);
+          float fil = mix(f1, f2, wS);
+          float sE = th * uDir + 2.2 * lr;
+          float armE = smoothstep(0.12, 0.85, 0.5 + 0.5 * cos(4.0 * sE + 5.0 * n1)) * (1.0 - smoothstep(0.55, 1.0, r));
+          float cdo = 1.0 - smoothstep(0.22, 0.48, r + 0.16 * (n1 - 0.5));
+          float puff = fbm(q * 30.0 + off);                      // kleine Quellwolken auf der Wolkenmasse
+          float arms = armE * smoothstep(0.25, 0.75, fil) * (0.7 + 0.7 * n2);
+          float haze = (1.0 - smoothstep(0.3, 1.0, r)) * smoothstep(0.45, 0.85, n2) * 0.35;   // lockere Wolkenfelder
+          endC = max(cdo * (0.86 + 0.14 * puff), max(arms, haze));
+          tex = 0.6 * puff + 0.4 * fil;
+        }
+        return vec4(cloud, blob, endC, tex);
       }
       void main() {
         #include <logdepthbuf_fragment>
@@ -1094,7 +1100,8 @@
     for (let j = 0; j < n; j += 1) { const a = 2 * j; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
     g.setIndex(idx);
     const line = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
-      color: 0xf0997b, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending
+      color: 0xf0997b, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      forceSinglePass: true
     }));
     line.frustumCulled = false;
     storm.add(line);
@@ -1264,7 +1271,7 @@
   const coriGeo = new THREE.BufferGeometry();
   coriGeo.setAttribute("position", new THREE.BufferAttribute(coriPos, 3));
   const cori = new THREE.Mesh(coriGeo, new THREE.MeshBasicMaterial({
-    color: 0xc3a6ff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false
+    color: 0xc3a6ff, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false, forceSinglePass: true
   }));
   cori.frustumCulled = false;
   storm.add(cori);
@@ -1620,11 +1627,24 @@
       simulateTo(stormTime(tPlay));
     }
     if (needWarm) { needWarm = false; prewarmGlobal(tPlay); }
+    // Pause ohne Änderung: Das Bild bleibt stehen, also nicht neu zeichnen (schont Grafikkarte und Akku).
+    // Neu gezeichnet wird bei jeder Änderung von Zeit, Kamera, Einstellungen oder Grösse, wenn eine andere
+    // Seite das Bild benutzt hat, und sicherheitshalber einmal pro Sekunde (z. B. nachgeladene Küstenlinien).
+    const now = performance.now();
+    const sig = `${tPlay}|${step}|${rebuilds}|${dist}|${yawOff}|${pitchOff}|${follow}|${cam.aspect}|`
+      + `${R.domElement.width}x${R.domElement.height}|${JSON.stringify(st)}`;
+    if (!playing && !flight && sig === lastSig && R.info.render.frame === lastFrameNo && now - lastDrawAt < 1000) return;
     advectGlobal(dtModel, tPlay);
     // weich zwischen zwei Rechenschritten
     const frac = K.clamp((stormTime(tPlay) - (tSim - DT)) / DT, 0, 1);
     draw(step > 0 ? frac : 1);
+    lastSig = sig;
+    lastFrameNo = R.info.render.frame;
+    lastDrawAt = now;
   }
+  let lastSig = "";
+  let lastFrameNo = -1;
+  let lastDrawAt = 0;
 
   function reset() {
     Object.assign(st, defaults());
