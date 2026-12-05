@@ -460,7 +460,7 @@
   // einem Kopfstück, das in jedem Bild bis zur aktuellen Lage wächst: So bewegen sich die Linien flüssig, auch wenn
   // ein festes Stück nur alle 15 min Modellzeit dazukommt. Jede Ecke trägt ihre eigene Zeit, damit der Schweif
   // gleichmässig ausblendet (Speicher nach Stück-Nummer geordnet, so wird nur ein Block hochgeladen).
-  const NG = 14000;
+  const NG = 9000;                       // globale Linien (weniger = weniger Last für die Grafikkarte)
   const TG = 32;                         // Schweif aus 32 festen Stücken (8 h) plus Kopfstück
   const SEG_DT = 900;                    // ein festes Stück pro 15 min Modellzeit
   const H_GLOB = 0.0042;
