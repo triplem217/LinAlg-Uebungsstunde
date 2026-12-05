@@ -1107,6 +1107,42 @@
     storm.add(line);
     return { line, n };
   });
+  // Startpunkt: Nach dem Setzen (Tippen auf die Erde oder Regler) zeigt ein Ring mit Punkt, wo der Sturm sitzt.
+  // Beim Abspielen verschwindet er.
+  const startMark = (() => {
+    const n = 96;
+    const R0 = 0.05;
+    const R1 = 0.058;
+    const pos = [];
+    const idx = [];
+    for (let j = 0; j <= n; j += 1) {
+      const a = (j / n) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      pos.push(R0 * ca, R0 * sa, lz(R0 * ca, R0 * sa, 0.005), R1 * ca, R1 * sa, lz(R1 * ca, R1 * sa, 0.005));
+      if (j < n) { const b = 2 * j; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
+    }
+    const c0 = pos.length / 3;
+    pos.push(0, 0, lz(0, 0, 0.005));
+    for (let j = 0; j <= 32; j += 1) {
+      const a = (j / 32) * Math.PI * 2;
+      pos.push(0.009 * Math.cos(a), 0.009 * Math.sin(a), lz(0, 0, 0.005));
+      if (j < 32) idx.push(c0, c0 + 1 + j, c0 + 2 + j);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
+      color: 0xf0997b, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true
+    }));
+    m.frustumCulled = false;
+    m.visible = false;
+    m.renderOrder = 9;
+    storm.add(m);
+    return m;
+  })();
+  let showStart = false;
+
   const shadeMat = new THREE.ShaderMaterial({
     uniforms: { uDev: { value: 0 }, uR: { value: R_OUT * U }, uRm: { value: RM / R_OUT } },
     vertexShader: `
@@ -1369,6 +1405,7 @@
   };
   function setPlay(v) {
     playing = v;
+    if (v) showStart = false;
     els.play.innerHTML = v ? ICON_PAUSE : ICON_PLAY;
     els.play.setAttribute("aria-label", v ? "Pause" : "Abspielen");
     els.play.title = v ? "Pause" : "Abspielen";
@@ -1401,6 +1438,7 @@
   els.speed.addEventListener("input", () => { st.speed = SPEEDS[Number(els.speed.value)]; labels(); });
   [["lat", els.lat], ["lon", els.lon]].forEach(([key, inp]) => inp.addEventListener("input", () => {
     st[key] = Number(inp.value);
+    showStart = true;
     follow = false;
     flight = null;
     yawOff = 0;
@@ -1449,6 +1487,7 @@
     // der Sturm soll jetzt dort sein, wo man klickt: Startort um die bisher gezogene Strecke weiter östlich
     st.lat = Math.round(K.clamp(Math.asin(K.clamp(hit.y, -1, 1)) / DEG, -60, 60));
     st.lon = Math.round(wrapPi(Math.atan2(-hit.z, hit.x) + lonShift(tPlay) * DEG) / DEG);
+    showStart = true;
     const nw = camRef();
     pitchOff += oLat - Math.asin(K.clamp(nw.y, -1, 1));
     yawOff += oLon - Math.atan2(-nw.z, nw.x);
@@ -1593,6 +1632,7 @@
     isoGroup.visible = st.vis.isobars && endFade(t) > 0;
     if (isoGroup.visible) { updateIsobars(t); fadeGroup(isoGroup, endFade(t)); }
     updateTief(t);
+    startMark.visible = showStart && !playing;
     updateForces(t, frac);
     updateCori(t, frac);
     stepFlight();
@@ -1631,7 +1671,7 @@
     // Neu gezeichnet wird bei jeder Änderung von Zeit, Kamera, Einstellungen oder Grösse, wenn eine andere
     // Seite das Bild benutzt hat, und sicherheitshalber einmal pro Sekunde (z. B. nachgeladene Küstenlinien).
     const now = performance.now();
-    const sig = `${tPlay}|${step}|${rebuilds}|${dist}|${yawOff}|${pitchOff}|${follow}|${cam.aspect}|`
+    const sig = `${tPlay}|${step}|${rebuilds}|${dist}|${yawOff}|${pitchOff}|${follow}|${showStart}|${cam.aspect}|`
       + `${R.domElement.width}x${R.domElement.height}|${JSON.stringify(st)}`;
     if (!playing && !flight && sig === lastSig && R.info.render.frame === lastFrameNo && now - lastDrawAt < 1000) return;
     advectGlobal(dtModel, tPlay);
@@ -1648,6 +1688,7 @@
 
   function reset() {
     Object.assign(st, defaults());
+    showStart = false;
     follow = false;
     flight = null;
     tPlay = 0;
