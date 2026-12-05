@@ -12,7 +12,7 @@ Interaktive Anwendungen zur linearen Algebra, gedacht für die Demonstration am 
 | LR-Zerlegung: Federn | Zwei Federn unter Last, gelöst über A = L·R |
 | Basiswechsel | Ein Vektor in der Standardbasis ε und in einer eigenen Basis B |
 | Basiswechsel – Fourier | Eine Schwingung als Summe von fünf Sinus-Schwingungen, dazu ihr Spektrum |
-| Basiswechsel – Drehende Systeme | Vier Seiten: Erde mit geneigter Achse, mitdrehender Basis und Sonne; auf der Erde: ein Flugzeug fliegt auf der Bahn eines Artilleriegeschosses raumfest geradeaus (Bild aufs Seitenleitwerk: Datei heck.png neben index.html, nur über einen Server), die Erde dreht sich darunter weg (1st oder 3rd POV; startet immer mit 200 km, 8° Breite, Richtung Norden); aus dem Weltraum: echte Distanzen bis 10000 km in echter Zeit (mit Zeitraffer), Drehvektor, v, Corioliskraft F, Tempo der Breitenkreise, mitgenommenes und lokales Tempo am Flugzeug (einzeln schaltbar) und Live-Anzeige; startet am Äquator Richtung Norden, 5200 km; Weltraum: Stürme: über den ganzen Globus fliessen die Windgürtel (Passat, Westwinde, polare Ostwinde, wandernde Wellen und Wirbel), dann entsteht im Passat ein Tief (das T blendet nach der Entstehung aus; die Kamera fliegt automatisch darüber, die Entstehung läuft in Zeitlupe), Luft strömt ein und wird von der Corioliskraft zur Spirale abgelenkt (im Bild 3× vergrössert; Partikel mit Schweifen, die beim Aufsteigen auf ihrer Bahn weiterfliegen und entlang ihrer Länge verblassen, Corioliskraft-Pfeile, Trajektorien, Wolken mit Auge, Isobaren, Kräfte; zieht immer 40° nach Westen, Standard von den Kapverden zur Karibik; Startort per Regler oder Klick, Klick auf den Sturm schwebt darüber; Erddrehung schaltbar; Ablauf 3 Tage; ab 2 d 6 h blenden alle Linien und Pfeile aus und die Wolken schliessen sich zum gewohnten Satellitenbild mit kleinem Auge) |
+| Basiswechsel – Drehende Systeme | Corioliskraft: ein Flugzeug auf der drehenden Erde und die Entstehung eines Hurrikans |
 
 ## Starten
 
@@ -44,6 +44,7 @@ Danach im Browser `http://127.0.0.1:8765/` öffnen. Beenden mit Ctrl + C.
 
 - **Einstellungen** (Regler, zuletzt gewählte Anwendung, eingeklappte Seitenleiste) speichert der Browser lokal. Doppelklick, lokaler Server und GitHub Pages gelten dabei als verschiedene Orte und haben je eigene Einstellungen. Jede Anwendung hat oben rechts ein Symbol zum **Zurücksetzen**.
 - **Vollbild am Beamer:** Windows F11, macOS Ctrl + Cmd + F.
+- **Bild aufs Seitenleitwerk** (Drehende Systeme, «Auf der Erde»): Datei `heck.png` neben `index.html` legen; wird nur über einen Server geladen.
 
 ## Aufbau
 
